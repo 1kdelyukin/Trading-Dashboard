@@ -1,20 +1,116 @@
-# Designing a Professional Multi-Asset Trading Dashboard
+# Master Professional Quantitative Trading Dashboard Report
 
+**Evidence, Models, Signals, Data Architecture, UX, Validation, and Implementation Roadmap**
+
+**Primary markets:** NASDAQ-100 / NQ / QQQ / NDX; S&P 500 / ES / SPX / SPY; major FX pairs; gold / GC / XAU/USD; silver / SI / XAG/USD  
+**Master-report date:** July 2026  
+**Purpose:** A consolidated technical and trading-design specification combining the strongest material from the deep-research and professional quantitative-trading reports.
+
+> This report is a system-design and research document, not individualized investment advice. Every model, indicator, threshold, and playbook must be validated on the exact instruments, feeds, sessions, execution assumptions, and holding periods for which it will be used.
+
+---
+
+## Table of contents
+
+1. [Executive summary](#executive-summary)
+2. [Most important conclusions](#most-important-conclusions)
+3. [Signal taxonomy](#signal-taxonomy)
+4. [Pricing, volatility, and options framework](#pricing-volatility-and-options-framework)
+5. [Unified signal hierarchy and implementation priorities](#unified-signal-hierarchy-and-implementation-priorities)
+6. [Asset-class implementation](#asset-class-implementation)
+7. [Evidence and effectiveness assessment](#evidence-and-effectiveness-assessment)
+8. [Recommended signal combinations and playbooks](#recommended-signal-combinations-and-playbooks)
+9. [Market data, vendors, costs, and system architecture](#market-data-vendors-costs-and-system-architecture)
+10. [Dashboard design and visualization](#dashboard-design-and-visualization)
+11. [Implementation roadmap and calculation guidance](#implementation-roadmap-and-calculation-guidance)
+12. [Backtesting, validation, and model governance](#backtesting-validation-and-model-governance)
+13. [Indicators to avoid or treat cautiously](#indicators-to-avoid-or-treat-cautiously)
+14. [Final recommended MVP](#final-recommended-mvp)
+15. [Advanced roadmap](#advanced-roadmap)
+16. [Selected references and data resources](#selected-references-and-data-resources)
+
+---
 ## Executive summary
 
-A professional trading dashboard for discretionary and systematic decision-making across **NASDAQ-100 / NQ / QQQ**, **S&P 500 / ES / SPX / SPY**, **major FX pairs**, and **gold / silver** should be built around one unifying principle: **the market is a joint state of price, volatility, positioning, liquidity, and dealer hedging demand**. Black–Scholes remains the baseline language for implied volatility and Greeks, but the production system should not treat it as the whole model; for ETF options with early exercise and dividends, American-style tree methods matter, while options on futures are better handled with Black 1976. Surface-aware models are required because market IV is not flat, and practical dashboards need a stable interpolation and no-arbitrage fitting layer, not just pointwise implied vols. citeturn25view0turn26view1turn13search0turn12search0turn14search9turn15search1
+The most effective dashboard is not the one with the most indicators. It is a layered market-state system that answers five questions:
 
-For the assets you care about, the **highest-value signals** are usually not the most exotic ones. The most robust stack starts with **price/volatility regime state**, then **dealer gamma regime**, then **order-flow and liquidity**, then **surface deformation**, then **positioning and crowding**, and only then the more path-dependent second-order flow metrics such as **vanna** and **charm**. This ordering reflects both empirical robustness and data quality: OPRA and CME can support high-frequency option and futures analytics, but open-interest and CFTC positioning are inherently slower datasets, while OTC spot FX lacks a centralized order book and therefore needs broker-specific or futures-proxy microstructure signals. citeturn31view0turn4search1turn9search1turn18search19turn39search3
+1. What is the price and volatility regime?
+2. Is participation confirming the move?
+3. Where are liquidity and positioning concentrated?
+4. Could hedging flows amplify or suppress movement?
+5. How much risk should be taken?
 
-If the dashboard is meant to support real trading rather than just research, the architecture should separate **raw event capture**, **state reconstruction**, **analytics engines**, and **presentation APIs**. Direct OPRA and CME feeds are powerful but operationally heavy: OPRA’s published operating metrics show peak message rates above **59 million messages per second** in May 2026, while CME MDP 3.0 provides market-by-order and market-by-price variants, including full-depth order events. That means feed choice is not a cosmetic decision; it dictates compute, storage, and latency budgets. citeturn31view0turn4search1turn4search20
+The strongest practical findings are:
 
-The recommended end-state is a dashboard that shows, on one screen, **current regime**, **key inflection levels**, **surface posture**, **dealer-flow bias**, **observable order-flow pressure**, **positioning crowding**, and **execution conditions**. In practice, this means: a central price chart with GEX/zero-gamma/call-wall-put-wall overlays; adjacent IV term structure and skew panels; a liquidity and order-book panel; a positioning pane for OI, put/call, and CFTC; and an alerts layer that surfaces only actionable state changes rather than raw indicator noise. citeturn16search0turn16search6turn39search9turn18search0turn4search13
+- Realized-volatility measurement, volatility forecasting, trend, liquidity, breadth and disciplined position sizing should form the core.
+- Options analytics are most reliable for volatility expectations and positioning context—not precise directional forecasts.
+- Public gamma, vanna and charm exposure calculations are estimates built on assumptions about dealer inventory. They should be labelled accordingly.
+- SPX options provide the strongest options-derived context for ES/SPY trading. QQQ and NDX should be tracked separately for NQ rather than indiscriminately combined.
+- COMEX options are the best transparent derivatives proxy for gold and silver. GLD/SLV options are useful secondary views.
+- Exchange-traded FX options capture only part of the market. OTC FX options averaged roughly $634 billion per day in 2025, far exceeding exchange-traded activity, so CME data is a useful but incomplete proxy. [BIS 2025 FX market analysis](https://www.bis.org/publ/qtrpdf/r_qt2512b.htm)
+- Raw “options flow,” premium totals, put/call ratios, walls and max-pain levels are frequently overinterpreted.
+- Higher-order Greeks become valuable only when the dashboard already has a defensible volatility surface, reliable positions and high-quality intraday data.
+- Dealer gamma is best treated as a conditional regime variable: negative estimated gamma plus weak liquidity plus trend confirmation is more meaningful than negative gamma alone.
 
-## Pricing models and volatility framework
+The recommended build order is:
 
-Black–Scholes–Merton is still the canonical base model for **European-style options**, and its practical value is that the market still communicates in its implied-volatility language even when the assumptions are violated. Columbia’s lecture notes summarize the standard setup: geometric Brownian motion, constant rates, and a pricing formula that yields \(d_1\), \(d_2\), and the familiar Greeks. The same notes also make the critical practical point: if the model were literally correct, the volatility surface would be flat; in live markets it is not. citeturn25view0turn26view1
+- **Stage 1:** Market regime, volatility, trend, breadth, VWAP, volume profile, order imbalance, options volatility, basic positioning and risk.
+- **Stage 2:** Fitted volatility surfaces, estimated gamma regimes, 0DTE monitoring, classified options flow and cross-market positioning.
+- **Stage 3:** Participant-level or open/close data, full-depth books, portfolio-level dealer-inventory reconstruction, event models and execution-aware forecasting.
 
-For your instrument set, the model selection should be instrument-aware rather than uniform. **SPX index options** are European exercise and cash-settled, which makes them materially cleaner for surface extraction and dealer-flow analysis. By contrast, **ETF options such as SPY and QQQ are American-style**, so tree methods or carefully adjusted analytic approximations matter when dividends and early exercise are relevant. **Options on futures** such as ES, NQ, gold, silver, and listed FX options are more naturally handled with **Black 1976**, which was specifically developed for commodity and futures contracts. citeturn20search10turn29search0turn29search2turn13search0
+---
+
+## Most important conclusions
+
+| Conclusion | Evidence | Dashboard implication |
+|---|---:|---|
+| Realized volatility is persistent and forecastable | Strong | Make RV/HAR volatility forecasting a core module |
+| Implied volatility contains forward-looking information | Strong | Display IV relative to its own history and forecast RV |
+| Volatility risk premia exist, especially in equity indices | Strong, but directional timing is unstable | Use IV–forecast-RV primarily for volatility and risk decisions |
+| Order-flow imbalance explains very short-horizon price changes | Strong microstructure evidence | Useful for confirmation and execution, not long-horizon prediction |
+| Trend/momentum works across futures markets over appropriate horizons | Strong long-run evidence | Use multi-horizon trend as a common cross-asset signal |
+| Dealer hedging can affect price dynamics | Credible and growing | Use gamma as a conditional regime variable |
+| Public GEX accurately reveals actual dealer inventory | Weak | Never label public OI-based estimates “dealer positions” without qualification |
+| 0DTE automatically destabilizes SPX | Not supported as a general claim | Track 0DTE dynamically; do not assume it is always short gamma |
+| Strike OI automatically creates support/resistance | Plausible but conditional | Require proximity, fresh volume and price/order-flow confirmation |
+| Net premium flow predicts direction | Limited and vendor-dependent | Keep out of the MVP or apply a low confidence weight |
+| Higher-order Greeks directly predict price | Weak | Use them to model conditional hedging sensitivity, not as standalone entries |
+| Max pain predicts expiration price | Mostly anecdotal | Exclude from the main signal engine |
+
+Research using actual SPX market-maker trade records found market makers were generally positive gamma during the examined 0DTE sample. Gamma usually reduced volatility, while the largest estimated volatility increases were not unusual compared with normal changes in realized volatility. [Amaya, Garcia-Ares, Pearson and Vasquez, 2025](https://cdn.cboe.com/resources/education/research_publications/gammasqueezes.pdf)
+
+That does not make gamma irrelevant. Other work finds negative dealer-gamma proxies interact with low liquidity to produce intraday momentum and fragility. The critical variable is therefore:
+
+$$
+\text{Gamma state} \times \text{Liquidity} \times \text{Price shock},
+$$
+
+not gamma in isolation. [Barbon and Buraschi, “Gamma Fragility”](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3725454)
+
+---
+
+## Signal taxonomy
+
+| Category | Highest-value components | Primary role |
+|---|---|---|
+| Market regime | Trend, realized-volatility percentile, liquidity, correlation, macro-event state | Regime indicator |
+| Price and momentum | Multi-horizon returns, moving-average slope, breakout state, efficiency ratio | Predictive/confirmatory |
+| Volatility | RV, HAR-RV, ATR, IV, term structure, skew, IV–RV spread | Forecast and risk |
+| Options pricing | Forward price, discount curve, implied dividends, IV solver, no-arbitrage checks | Infrastructure |
+| Dealer positioning | Estimated gamma, zero gamma, gamma concentration, vanna/charm scenarios | Regime/context |
+| Options positioning | OI by strike/expiry, OI change, delta-weighted OI, expiry concentration | Positioning/support-resistance |
+| Options flow | Delta-weighted signed flow, volatility flow, opening/closing activity | Confirmation |
+| Breadth | Advance/decline, percentage above VWAP/MA, up-volume, sector participation | Confirmation/regime |
+| Order flow | Trade imbalance, order-book imbalance, CVD, absorption, spread/depth | Intraday confirmation |
+| Volume structure | Anchored VWAP, volume profile, value area, low-volume nodes | Context/support-resistance |
+| Futures positioning | CFTC COT, term structure, basis, roll positioning | Swing context |
+| Macro/cross-asset | Rates, USD, credit, volatility, yield curve, economic events | Regime/risk |
+| Risk management | Forecast volatility, liquidity-adjusted stops, exposure and correlation limits | Risk |
+| Validation | Signal decay, stability, calibration, net performance | Governance |
+
+---
+
+## Pricing, volatility, and options framework
 
 ### Model selection by use case
 
@@ -28,61 +124,381 @@ For your instrument set, the model selection should be instrument-aware rather t
 | **SABR** | FX-style smile dynamics, commodities, event-centric skew motion | Hagan et al. introduced SABR to handle smile dynamics more realistically than local vol. citeturn14search9 | Most natural for smile/risk management, less direct for broad all-asset dashboarding. |
 | **SVI parameterization** | Production IV-surface fitting and interpolation | Gatheral and Jacquier show arbitrage-free SVI fits and demonstrate strong fits on SPX data. citeturn15search1turn15search13 | Parameterization, not a structural pricing model. |
 
+### Option-pricing infrastructure
+
+For liquid European-style index options, Black–Scholes–Merton remains useful as a common language for implied volatility and Greeks:
+
+$$
+d_1=\frac{\ln(S/K)+(r-q+\frac{1}{2}\sigma^2)T}{\sigma\sqrt T},
+\qquad
+d_2=d_1-\sigma\sqrt T.
+$$
+
+For futures options, Black-76 is normally the more natural baseline:
+
+$$
+C=e^{-rT}[F N(d_1)-K N(d_2)].
+$$
+
+The model should not itself generate trades. Its practical value is:
+
+- Converting prices into comparable implied volatilities.
+- Computing sensitivities.
+- Normalizing strikes using forward moneyness.
+- Supporting scenario analysis.
+- Detecting inconsistent or stale quotes.
+
+Use midpoint prices only when the quote is reasonably tight. For illiquid options, preserve bid-IV and ask-IV as an interval instead of pretending there is one precise implied volatility.
+
+Implementation requirements:
+
+- Underlying spot or futures price.
+- Full option bid/ask and timestamp.
+- Strike, expiry and option type.
+- Interest-rate curve.
+- Dividend or financing assumptions.
+- Exercise style and settlement rules.
+- Contract multiplier and corporate-action adjustments.
+
 ### Greeks and higher-order Greeks
 
-For the dashboard, the correct mental model is that **Greeks are sensitivities of risk state, not predictions**. The first-order set is standard: delta, gamma, vega, theta, rho. The higher-order set you explicitly asked for—**vanna, charm, vomma/volga, speed, color**—should be implemented as direct derivatives of the same pricing engine used for IV extraction and theoretical value. Regina lecture notes provide the canonical definitions for delta, gamma, rho, theta, vega, and the higher-order definitions for volga, vanna, charm, color, and speed. citeturn28view0
-
-Let \(V\) be option value, \(S\) spot, \(\sigma\) implied vol, \(r\) rate, and \(\tau\) time to expiry. Then the dashboard should store and display at least the following sensitivities:
-
-| Greek | Definition | Practical meaning |
+| Greek | Definition | Best dashboard use |
 |---|---|---|
-| **Delta** | \(\Delta=\partial V/\partial S\) | Hedge ratio versus the underlying. citeturn28view0turn26view2 |
-| **Gamma** | \(\Gamma=\partial^2 V/\partial S^2\) | How fast delta changes; central to dealer hedging pressure. citeturn28view0turn26view2 |
-| **Vega** | \(\nu=\partial V/\partial \sigma\) | Sensitivity to implied-vol changes. citeturn28view0turn26view3 |
-| **Theta** | \(\Theta=-\partial V/\partial \tau\) or convention-dependent time sensitivity | Time decay; crucial for 0DTE and expiry-week flow analysis. citeturn28view0turn26view3 |
-| **Rho** | \(\rho=\partial V/\partial r\) | Usually second-order for short-dated equity options, more relevant in rates/FX. citeturn28view0 |
-| **Vanna** | \(\partial^2V/\partial S\,\partial\sigma=\partial\Delta/\partial\sigma\) | Delta drift caused by vol changes. citeturn28view0 |
-| **Charm** | \(\partial\Delta/\partial\tau\) or \(-\partial\Delta/\partial t\) | Delta drift caused by time passage. citeturn28view0 |
-| **Vomma / Volga** | \(\partial^2V/\partial\sigma^2\) | Sensitivity of vega to vol changes; vol-of-vol exposure. citeturn28view0 |
-| **Speed** | \(\partial\Gamma/\partial S=\partial^3V/\partial S^3\) | How quickly gamma itself changes with spot. citeturn28view0 |
-| **Color** | \(\partial\Gamma/\partial\tau\) or \(-\partial\Gamma/\partial t\) | How quickly gamma decays into expiry. citeturn28view0 |
+| Delta | $\partial V/\partial S$ | Directional exposure and delta-adjusted flow |
+| Gamma | $\partial^2V/\partial S^2$ | Hedge sensitivity to spot moves |
+| Vega | $\partial V/\partial \sigma$ | Volatility exposure |
+| Theta | $\partial V/\partial t$ | Time-decay and expiry scenarios |
+| Rho | $\partial V/\partial r$ | Longer-dated rate sensitivity |
+| Vanna | $\partial \Delta/\partial \sigma=\partial Vega/\partial S$ | Delta changes caused by IV changes |
+| Charm | $\partial\Delta/\partial t$ | Delta drift as time passes |
+| Vomma/volga | $\partial Vega/\partial \sigma$ | Convexity to volatility |
+| Speed | $\partial Gamma/\partial S$ | How gamma changes around strikes |
+| Color | $\partial Gamma/\partial t$ | Gamma evolution toward expiry |
 
-Under Black–Scholes with continuous dividend yield \(q\), the dashboard can use the standard closed forms
-\[
-\Delta_{call}=e^{-q\tau}N(d_1),\quad
-\Gamma=\frac{e^{-q\tau}\phi(d_1)}{S\sigma\sqrt{\tau}},\quad
-\nu=S e^{-q\tau}\phi(d_1)\sqrt{\tau},
-\]
-with \(d_1,d_2\) from the standard formula. For the higher-order Greeks most relevant to flow analysis, convenient identities are
-\[
-\text{Vanna}=-e^{-q\tau}\phi(d_1)\frac{d_2}{\sigma},\qquad
-\text{Vomma}=\nu\frac{d_1d_2}{\sigma},\qquad
-\text{Speed}=-\frac{\Gamma}{S}\left(\frac{d_1}{\sigma\sqrt{\tau}}+1\right).
-\]
-In production, however, the safer engineering choice is to compute all higher-order Greeks by **automatic differentiation or stable finite differences over the chosen pricer**, because convention mismatches in time variables and carry assumptions are a frequent source of dashboard errors. The need for production-grade model inputs is reinforced by Cboe Hanweck’s use of binomial-tree methods, discrete dividends, and borrow adjustments in its real-time analytics stack. citeturn25view0turn26view0turn16search0
+Delta, gamma and vega are essential. Vanna and charm are conditionally useful. Vomma, speed and color are mainly advanced diagnostics.
 
-### Implied volatility surfaces, skews, and term structure
+A common retail mistake is to plot a second-order Greek surface and infer direction from its sign. A Greek measures local sensitivity. It does not reveal:
 
-The volatility panel should handle **surface extraction**, **surface fitting**, and **surface diagnostics** separately. Extraction means solving for pointwise IV from observed option prices. Fitting means building a stable surface over strike and maturity. Diagnostics means computing interpretable summaries: ATM level, put skew, call skew, term slope, convexity, event premia, and relative richness versus realized volatility. Columbia’s notes define the volatility surface as the function \(\sigma(K,T)\) implied by observed option prices, while Gatheral and Jacquier show that SVI is practical precisely because it can be fit in an arbitrage-free way. citeturn26view1turn15search1
+- Who owns the option.
+- Whether the holder is hedging.
+- The hedge frequency.
+- Whether the exposure is offset elsewhere.
+- Whether the hedge will use futures, ETFs, baskets or other options.
 
-For equity indices and ETFs, the most useful dashboard summaries are:
+### Realized and implied volatility
 
-\[
-\text{ATM IV}_{\tau},\quad
-\text{Term Slope}=\text{ATM IV}_{30d}-\text{ATM IV}_{7d},\quad
-\text{Put Skew}=\text{IV}_{25\Delta put}-\text{IV}_{50\Delta},\quad
-\text{Wing Curvature}=\text{IV}_{10\Delta put}+\text{IV}_{10\Delta call}-2\text{IV}_{50\Delta}.
-\]
+Realized variance over a session can be estimated as:
 
-For FX, the natural smile representation is often in **delta space** rather than strike space, and SABR became influential precisely because FX and rates desks needed more realistic smile dynamics than local-vol-only methods provided. citeturn14search9
+$$
+RV_t = \sum_{j=1}^{M} r_{t,j}^{2}.
+$$
 
-For model-free volatility benchmarks, Cboe’s VIX methodology is highly relevant. Cboe states that its volatility-index family is based on the variance-swap replication literature, using option contributions weighted by \(\Delta K / K^2\), and solving a model-free variance estimate before interpolating to constant maturity. CME’s **CVOL** family gives analogous forward-looking 30-day implied-volatility measures for listed futures markets, including **Gold CVOL** and **Silver CVOL**. citeturn38view0turn17search10turn17search7
+Five-minute returns are a reasonable starting point for retail-quality data. One-minute sampling is more responsive but more sensitive to microstructure noise.
 
-## Prioritized signal stack
+Use:
+
+- Daily, 5-day and 20-day annualized RV.
+- Intraday RV relative to the normal time-of-day curve.
+- Overnight versus regular-session variance.
+- Downside/upside semivariance.
+- Jump proxies using realized variance versus bipower variation.
+
+A high-value forecasting baseline is HAR-RV:
+
+$$
+\log RV_{t+1}
+=
+\beta_0+
+\beta_d\log RV_t+
+\beta_w\log \overline{RV}_{t-4:t}+
+\beta_m\log \overline{RV}_{t-21:t}
++\epsilon_{t+1}.
+$$
+
+HAR-RV is parsimonious and captures volatility persistence across daily, weekly and monthly horizons. [Corsi’s HAR-RV research](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=626064)
+
+For options, fit IV against forward log-moneyness:
+
+$$
+k=\log(K/F_T),
+$$
+
+not raw strike. Store the surface as $\sigma(k,T)$ or total variance:
+
+$$
+w(k,T)=\sigma^2(k,T)T.
+$$
+
+Recommended metrics:
+
+- ATM IV by maturity.
+- 25-delta risk reversal.
+- 25-delta butterfly.
+- Put-wing and call-wing slope.
+- Term-structure slope.
+- Surface curvature.
+- IV percentile and robust z-score.
+- Changes in IV holding moneyness constant.
+
+Cboe’s VIX methodology aggregates option prices across strikes to estimate expected variance rather than using a single ATM option. [Current Cboe volatility-index methodology](https://cdn.cboe.com/resources/indices/Cboe_Volatility_Index_Mathematics_Methodology.pdf)
+
+### Realized versus implied volatility and VRP
+
+A practical volatility spread is:
+
+$$
+VRP^{proxy}_{t,T}
+=
+IV_{t,T}^{2}
+-
+\widehat{RV}_{t,t+T}.
+$$
+
+Use forecast realized variance—not merely trailing realized volatility—so the comparison is horizon-aligned.
+
+Interpretation:
+
+- Large positive spread: options embed substantial uncertainty/risk premium relative to the model’s base forecast.
+- Small or negative spread: options may be inexpensive, or the RV forecast may be missing an event.
+- Sudden widening: often risk aversion, event demand or deteriorating liquidity.
+- Sudden compression: volatility supply, post-event decay or complacency.
+
+The existence of an equity-index variance risk premium is well documented, although its ability to time directional equity returns is less stable than many presentations imply. [Bollerslev, Tauchen and Zhou](https://academic.oup.com/rfs/article-pdf/22/11/4463/24429122/hhp008.pdf)
+
+### GEX and dealer gamma positioning
+
+For contract $i$, a common dollar-gamma measure for a 1% underlying move is:
+
+$$
+GEX_i =
+s_i \times OI_i \times M_i \times \Gamma_i \times S^2 \times 0.01,
+$$
+
+where:
+
+- $s_i$ is the assumed dealer-position sign.
+- $OI_i$ is open interest.
+- $M_i$ is the contract multiplier.
+- $S$ is underlying price.
+- $\Gamma_i$ is unit gamma.
+
+Aggregate:
+
+$$
+GEX(S)=\sum_i GEX_i(S).
+$$
+
+The zero-gamma or gamma-flip level is the root:
+
+$$
+S^*: GEX(S^*)=0.
+$$
+
+This should be solved by repricing the entire chain over a spot grid. Simply interpolating today’s aggregate GEX is insufficient because gamma itself changes nonlinearly with spot and time.
+
+The main uncertainty is $s_i$. Public OI reveals outstanding contracts but not:
+
+- Which participant is long.
+- Whether a market maker is on the other side.
+- Whether positions are covered.
+- Whether exposure is offset across strikes, expiries or underlyings.
+- Whether the dealer hedges continuously.
+- Whether the position has changed intraday.
+
+Recommended versions:
+
+1. **Unsigned gamma concentration:** No dealer assumptions.
+2. **Heuristic dealer GEX:** Clearly labelled and scenario-based.
+3. **Flow-adjusted GEX:** Updates positions using classified opening/closing trades.
+4. **Inventory GEX:** Based on participant/open-close data; institutional grade.
+
+Calculate at least three dealer-sign scenarios rather than publishing a falsely precise single value.
+
+### Vanna and charm flows
+
+Estimated vanna-related delta change:
+
+$$
+\Delta Hedge_{\text{vanna}}
+\approx
+-\sum_i Position_i \times Vanna_i \times \Delta \sigma_i \times M_i.
+$$
+
+Estimated charm-related delta change:
+
+$$
+\Delta Hedge_{\text{charm}}
+\approx
+-\sum_i Position_i \times Charm_i \times \Delta t \times M_i.
+$$
+
+These are scenario calculations, not guaranteed future trades.
+
+Vanna becomes relevant when:
+
+- Positioning is concentrated.
+- IV changes materially.
+- Spot and IV are moving together.
+- The market is not dominated by a fresh macro shock.
+
+Charm becomes relevant when:
+
+- Options are close to expiry.
+- Delta is concentrated near important strikes.
+- Spot is relatively stable.
+- Expected time decay is not overwhelmed by spot or IV movement.
+
+For very short-dated options, speed and charm can be individually large, but their net effect may partly offset under reasonable pricing assumptions. This is another reason not to convert one Greek into a deterministic flow forecast. [0DTE Greek and hedge analysis](https://cdn.cboe.com/resources/education/research_publications/gammasqueezes.pdf)
+
+### Open interest, walls and expected move
+
+Open-interest concentration is useful for identifying where optionality is concentrated. It does not reveal direction.
+
+Recommended strike score:
+
+$$
+WallScore_K =
+z(\text{DollarGamma}_K)
++0.5z(\Delta OI_K)
++0.5z(\text{RecentVolume}_K)
+-0.5z(\text{DistanceFromSpot}_K).
+$$
+
+Display:
+
+- OI by strike and expiry.
+- One-day change in OI.
+- Gamma-weighted OI.
+- Distance from spot in forecast-volatility units.
+- Whether recent price action accepted or rejected the level.
+
+Expected move can be approximated by:
+
+$$
+EM \approx F \times IV_T\sqrt{T},
+$$
+
+but a better implementation derives option-implied quantiles from a fitted risk-neutral distribution.
+
+Expected move is a volatility range, not a promise that price remains inside it. The familiar one-standard-deviation interpretation only applies under strong distributional assumptions.
+
+### Options flow and trade-direction inference
+
+A defensible flow pipeline should:
+
+1. Synchronize each print with the prevailing quote.
+2. Identify complex/multi-leg executions where possible.
+3. Infer aggressor using bid/ask location and quote changes.
+4. Flag crossed, locked, stale and wide markets.
+5. Compute delta, gamma and vega notionals.
+6. Separate 0DTE from longer-dated flow.
+7. Distinguish opening and closing activity when data allows.
+8. Require underlying-price confirmation.
+
+Example:
+
+$$
+SignedDeltaFlow_i =
+Direction_i \times Contracts_i \times Multiplier_i \times |\Delta_i|.
+$$
+
+But buying a call is not necessarily bullish. It may be:
+
+- A closing purchase.
+- One leg of a spread.
+- A covered-call adjustment.
+- A volatility trade.
+- A hedge against a short position.
+- A trade against a stale quote.
+
+SEC research demonstrates that complex trades frequently reflect rolls and position restructuring, making single-leg interpretation dangerous. [SEC, “Simple Roles for Complex Options”](https://www.sec.gov/files/dera-simp-rule-complx-opt-2503.pdf)
+
+Consolidated OPRA data supplies last sales and quotations, but does not by itself disclose complete economic intent. [OPRA overview](https://www.opraplan.com/)
+
+### Order flow, CVD and liquidity
+
+Trade-based CVD:
+
+$$
+CVD_t = \sum_{i\leq t} Sign_i \times Volume_i.
+$$
+
+Order-flow imbalance at the best quotes can incorporate:
+
+- Bid/ask size changes.
+- Limit-order additions.
+- Cancellations.
+- Marketable trades.
+
+Academic evidence finds a strong short-horizon relationship between order-flow imbalance and price changes, with greater sensitivity when depth is low. [Cont, Kukanov and Stoikov](https://academic.oup.com/jfec/article/12/1/47/816163)
+
+Use CVD and OFI for:
+
+- Breakout confirmation.
+- Absorption detection.
+- Execution timing.
+- Identifying price/flow divergence.
+
+Do not use them as universal directional forecasts. They are venue-specific and horizon-sensitive. This is especially important in fragmented spot FX and CFD feeds.
+
+### Breadth, trend and volume structure
+
+Recommended breadth measures for indices:
+
+- Percentage of constituents above session VWAP.
+- Percentage above 20-, 50- and 200-day averages.
+- Advance/decline line.
+- Up-volume ratio.
+- Equal-weight versus cap-weight return.
+- Sector participation.
+- New highs minus new lows.
+- Percentage with positive short-term momentum.
+
+The strongest use is confirmation:
+
+- Index up + breadth expanding: healthier continuation.
+- Index up + breadth contracting: concentration/divergence warning.
+- Index down + breadth recovering: potential exhaustion.
+- Breakout with weak breadth: reduce conviction.
+
+For volume structure, prioritize:
+
+- Session and anchored VWAP.
+- Prior-day value area.
+- High- and low-volume nodes.
+- Initial balance.
+- Volume accepted above/below important reference levels.
+
+Volume profile is descriptive. It becomes actionable only when combined with price response and flow.
+
+---
+
+## Unified signal hierarchy and implementation priorities
+
+The reports use two complementary definitions of priority:
+
+- **Research and trading priority:** how much robust decision value a component contributes after costs and data limitations.
+- **Operational priority:** how important the component is for describing the immediate market state once the core trend, volatility, and risk layers exist.
+
+The resulting hierarchy is:
+
+| Tier | Components | Primary purpose |
+|---|---|---|
+| **Tier 1 — Core state and risk** | Forecast volatility, realized volatility/HAR-RV, multi-horizon trend, liquidity, event state, volatility-adjusted position sizing | Defines whether a trade should be taken and how much risk is permissible |
+| **Tier 2 — Confirmation and structure** | Breadth, VWAP, volume profile, CVD/OFI, spread/depth, IV level/skew/term structure, IV versus forecast RV | Confirms participation, execution quality, and whether movement is accepted |
+| **Tier 3 — Conditional options context** | OI concentration, gamma concentration, scenario-based GEX, zero-gamma range, 0DTE segmentation | Estimates when hedging may suppress or amplify movement |
+| **Tier 4 — Slow positioning and cross-asset context** | CFTC COT, basis, term structure, rates, USD, real yields, correlation regimes | Adds swing-horizon crowding and macro confirmation |
+| **Tier 5 — Advanced conditional diagnostics** | Classified options flow, vanna, charm, vomma, speed, color, inventory reconstruction | Useful only when inputs, position assumptions, and validation are strong |
+
+A core design rule follows: **no dealer-flow or higher-order-Greek signal should override a contradictory price, trend, breadth, liquidity, or risk state.**
+
+### Detailed signal formulas, data requirements, and update cadence
 
 The biggest mistake in trading dashboards is to treat all indicators as equal. They are not equal in portability, latency, or robustness. The list below is ordered by practical value for your universe.
 
-### Recommended priority order
+### Operational market-state priority after the core stack is built
+
+This table ranks the live market-state overlays once trend, forecast volatility, liquidity, and risk sizing are already available. It is not a replacement for the evidence-based build order above.
 
 | Priority | Signal family | Why it deserves this rank |
 |---|---|---|
@@ -95,7 +511,7 @@ The biggest mistake in trading dashboards is to treat all indicators as equal. T
 | **Medium** | **CFTC positioning** | Strong medium-horizon crowding signal, especially for FX futures, metals, ES, and NQ proxies, but weekly and lagged. citeturn18search19turn18search3 |
 | **Lower but valuable** | **High-order Greek concentration** | Useful as a context layer and for risk flags, but rarely a standalone trigger. citeturn28view0turn33search3 |
 
-### Signal formulas, required fields, and latency class
+#### Signal formulas, required fields, and latency class
 
 | Signal | Core formula | Minimum required fields | Sensible update cadence | Notes |
 |---|---|---|---|---|
@@ -113,7 +529,244 @@ The biggest mistake in trading dashboards is to treat all indicators as equal. T
 
 A crucial implementation detail is that **dealer-sign inference is not directly observable from open interest alone**. Open interest can tell you size concentration, but not which side dealers actually hold. Academic work on the impact of option hedging uses richer position or trade-repository information, and that is the correct benchmark for “ground truth.” An OI-based GEX model is therefore best treated as an **industry proxy** that works well as a structural map, but should be continuously validated against realized-vol and order-flow outcomes. citeturn23search0turn23search10
 
-## Data sources, APIs, and system architecture
+---
+
+## Asset-class implementation
+
+| Market | Primary options source | Best order-flow source | Important caveat |
+|---|---|---|---|
+| SPX / ES / SPY | SPX/SPXW first; SPY secondary | ES futures | Keep SPX and SPY exposures separate before converting to common notional |
+| NDX / NQ / QQQ | Track NDX and QQQ separately | NQ futures | Different participants and settlement structures make naïve aggregation risky |
+| Major FX | CME currency options/CVOL as transparent proxy | CME futures plus venue-specific spot feed | Most FX options activity is OTC and not visible in one consolidated book |
+| Gold | COMEX GC options; GLD secondary | GC futures | XAU/USD spot/CFD volume is fragmented |
+| Silver | COMEX SI options; SLV secondary | SI futures | Lower liquidity means wider spreads and noisier surface estimates |
+
+### SPX and ES
+
+SPX options are the strongest listed-options source for S&P 500 positioning. ES is normally the cleanest intraday price, liquidity and execution instrument. SPY options add retail and ETF-specific positioning, but should not simply be added contract-for-contract to SPX.
+
+Convert everything to consistent dollar delta, dollar gamma or vega units.
+
+### NDX and NQ
+
+Monitor:
+
+- NDX options positioning.
+- QQQ options positioning.
+- NQ price and order flow.
+- Breadth of Nasdaq-100 constituents.
+- Concentration in the largest technology names.
+
+If NDX and QQQ positioning agree, confidence improves. If they disagree, the disagreement is itself useful context.
+
+### FX
+
+CME options and CVOL provide transparent implied-volatility, skew and OI information. CME’s CVOL methodology estimates expected volatility from the broader implied-volatility curve. [CME CVOL methodology](https://www.cmegroup.com/market-data/cme-group-benchmark-administration/files/cvol-methodology.pdf)
+
+However, exchange data is a partial proxy for OTC dealer books. The BIS reported that OTC FX turnover reached approximately $9.6 trillion per day in April 2025 and FX-options turnover more than doubled from 2022. [BIS Triennial Survey](https://www.bis.org/statistics/rpfx25_fx.htm)
+
+Therefore:
+
+- Use CME positioning as transparent sample information.
+- Do not label CME gamma “global EUR/USD dealer gamma.”
+- Give more weight to trend, rates, carry, macro surprises and accessible order flow.
+
+### Gold and silver
+
+Best hierarchy:
+
+1. COMEX futures and options.
+2. CME CVOL/QuikVol metrics where available.
+3. CFTC positioning.
+4. GLD/SLV options as secondary US investor proxies.
+5. Spot XAU/USD or XAG/USD for execution context.
+
+CME supplies OI tools and daily volume/OI reports for metals. [CME open-interest heatmap](https://www.cmegroup.com/tools-information/quikstrike/open-interest-heatmap.html)
+
+---
+
+## Evidence and effectiveness assessment
+
+| Indicator | Assessment | Main limitation |
+|---|---|---|
+| Realized volatility/HAR | Strong | Structural breaks and event risk |
+| Implied volatility | Strong volatility information | Contains risk premium, not pure forecast |
+| IV term structure and skew | Strong descriptive; moderate predictive | Directional meaning is regime-dependent |
+| Trend/momentum | Strong across broader horizons | Whipsaw in range-bound markets |
+| Order-flow imbalance | Strong at short horizons | Requires accurate, timely venue data |
+| Bid/ask spread and depth | Strong for risk/execution | Depth can disappear or be cancelled |
+| Breadth | Plausible and practically valuable | Thresholds can be data-mined |
+| Dealer gamma using actual inventory | Credible | Actual inventory is rarely public |
+| Dealer GEX inferred from OI | Plausible but noisy | Position-sign assumptions dominate |
+| Vanna/charm scenarios | Mechanically valid | Actual position and hedge behaviour unknown |
+| Strike OI walls | Contextually useful | OI is stale and directionless |
+| Delta-adjusted flow | Plausible confirmation | Aggressor and strategy inference errors |
+| Net premium flow | Limited | Premium exaggerates expensive/long-dated trades |
+| Raw put/call ratio | Weak alone | Mixes hedging, speculation and spreads |
+| COT positioning | Useful swing context | Weekly and delayed |
+| Volume profile | Useful context | Not independently predictive |
+| CVD | Useful intraday confirmation | Feed and classification dependent |
+| Max pain | Mostly anecdotal | Weak causal foundation |
+| Higher-order Greek “signals” | Mostly theoretical alone | Often just repackaged exposure |
+
+---
+
+### Ranked dashboard components
+
+Scoring convention: **10 is best**. For cost, 10 means inexpensive. For difficulty, 10 means easy to implement.
+
+### Core quality scores
+
+| Rank | Component | Evidence | Actionability | Clarity | Data | Cost | Ease | Regime reliability | Priority |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | Forecast volatility + risk sizing | 9 | 10 | 9 | 10 | 10 | 8 | 9 | 9.4 |
+| 2 | Realized volatility/HAR | 9 | 9 | 9 | 10 | 10 | 8 | 9 | 9.1 |
+| 3 | Multi-horizon trend/momentum | 9 | 9 | 10 | 10 | 10 | 9 | 7 | 9.0 |
+| 4 | IV level, skew and term structure | 9 | 8 | 8 | 7 | 6 | 6 | 8 | 7.7 |
+| 5 | Breadth and participation | 7 | 8 | 9 | 9 | 9 | 8 | 7 | 8.1 |
+| 6 | VWAP and volume structure | 7 | 8 | 9 | 10 | 10 | 9 | 7 | 8.4 |
+| 7 | Spread, depth, OFI and CVD | 8 | 9 | 8 | 6 | 6 | 5 | 7 | 7.2 |
+| 8 | IV versus forecast RV | 8 | 8 | 8 | 7 | 6 | 6 | 7 | 7.3 |
+| 9 | Macro/event/cross-asset regime | 7 | 8 | 8 | 9 | 10 | 7 | 7 | 8.0 |
+| 10 | OI concentration and expiry map | 6 | 7 | 8 | 8 | 8 | 7 | 6 | 7.1 |
+| 11 | Estimated gamma regime | 6 | 7 | 6 | 7 | 6 | 4 | 5 | 5.9 |
+| 12 | CFTC positioning | 6 | 6 | 8 | 10 | 10 | 9 | 6 | 7.6 |
+| 13 | Classified options flow | 5 | 7 | 5 | 5 | 4 | 3 | 4 | 4.7 |
+| 14 | Vanna/charm flow scenarios | 4 | 5 | 4 | 5 | 4 | 3 | 4 | 4.1 |
+
+### Trading and market suitability
+
+| Component | Intraday | Swing | Indices | FX | Gold/silver |
+|---|---:|---:|---:|---:|---:|
+| Forecast volatility/risk | 9 | 10 | 10 | 10 | 10 |
+| Realized volatility/HAR | 9 | 9 | 10 | 9 | 9 |
+| Trend/momentum | 8 | 10 | 9 | 9 | 9 |
+| IV/skew/term structure | 8 | 9 | 10 | 7 | 8 |
+| Breadth | 9 | 8 | 10 | 3 | 4 |
+| VWAP/volume profile | 9 | 7 | 9 | 6 | 9 |
+| OFI/CVD | 10 | 4 | 9 | 6 | 9 |
+| IV versus RV | 7 | 9 | 10 | 7 | 8 |
+| Macro/cross-asset | 7 | 9 | 9 | 10 | 10 |
+| OI concentration | 8 | 7 | 10 | 6 | 8 |
+| Estimated gamma | 9 | 6 | 10 | 4 | 6 |
+| COT | 2 | 9 | 6 | 9 | 9 |
+| Options flow | 9 | 6 | 9 | 3 | 5 |
+| Vanna/charm | 8 | 5 | 9 | 3 | 5 |
+
+---
+
+## Recommended signal combinations and playbooks
+
+### A. Gamma regime + trend + breadth + liquidity
+
+Conditions:
+
+- Estimated gamma materially negative.
+- Price breaks an established range.
+- Breadth expands in the direction of the break.
+- ES/NQ depth is below normal or spread/impact is elevated.
+
+Logic: negative gamma supplies a plausible amplification channel; trend and breadth show the move actually exists; liquidity determines whether hedging demand can matter.
+
+Invalidation:
+
+- Price returns to value/VWAP.
+- Breadth rapidly reverses.
+- Estimated gamma changes sign after surface/OI updates.
+- Breakout occurs without volume or order-flow confirmation.
+
+### B. Positive gamma + value area + fading order flow
+
+Conditions:
+
+- Estimated gamma positive and stable.
+- No major scheduled event.
+- Price reaches a high-volume/OI area.
+- Aggressive flow fails to produce further movement.
+
+Potential use: controlled mean-reversion setup.
+
+Do not fade merely because gamma is positive. A macro shock can overwhelm hedging stabilization.
+
+### C. IV term structure + HAR-RV + event calendar
+
+Conditions:
+
+- Front IV is high relative to forecast RV.
+- A known catalyst falls inside the expiry.
+- Back-term IV remains relatively stable.
+
+Use: distinguish event premium from a broad volatility-regime change.
+
+Invalidation: realized volatility begins tracking or exceeding implied volatility.
+
+### D. Vanna scenario + IV change + spot confirmation
+
+Conditions:
+
+- Position estimate implies meaningful vanna.
+- IV changes materially.
+- Spot moves in the corresponding hedging direction.
+- No conflicting breadth or macro signal.
+
+Treat as continuation confirmation, not a forecast made before IV moves.
+
+### E. OI concentration + volume profile + OFI
+
+Conditions:
+
+- A large OI/gamma strike overlaps a volume-profile node.
+- Price approaches within a volatility-adjusted distance.
+- Order flow shows either absorption or acceleration.
+
+This distinguishes a decorative “wall” from a level currently affecting price behaviour.
+
+### F. Trend + COT + macro regime
+
+Best for FX and metals:
+
+- Daily/weekly trend agrees.
+- COT positioning is supportive but not at an extreme vulnerable to reversal.
+- Rates, USD and real-yield relationships confirm.
+
+Avoid double-counting: price trend, moving-average slope, breakout and momentum oscillator may all represent the same underlying information.
+
+---
+
+## Market data, vendors, costs, and system architecture
+
+### Cost and procurement tiers
+
+| Tier | Suitable sources | Practical use |
+|---|---|---|
+| Free | CFTC COT, CME daily reports/tools, delayed exchange chains, FRED/economic data | Research, swing signals, MVP prototypes |
+| Retail | Broker feeds, ThetaData, Databento entry plans | Live chains, OPRA trades/NBBO, moderate-history backtesting |
+| Professional | Cboe DataShop/LiveVol, full Databento feeds, OptionMetrics, ORATS, dxFeed | Reliable history, surfaces, flow research |
+| Exchange/direct | Cboe proprietary feeds, Cboe Open-Close, CME MDP full depth | Participant-aware flow and institutional microstructure |
+
+Examples as of July 2026:
+
+- ThetaData advertises US-options plans ranging from approximately $40 to $160 per month, depending on history and tick functionality. [ThetaData pricing](https://www.thetadata.net/pricing)
+- Databento introduced a $199-per-month standard OPRA plan in 2025, with other usage and professional tiers available. [Databento OPRA plans](https://databento.com/blog/introducing-new-opra-pricing-plans)
+- CME offers real-time futures/options APIs with usage pricing plus applicable licensing fees. [CME real-time API](https://www.cmegroup.com/market-data/real-time-futures-and-options-data-api.html)
+- Cboe’s Open-Close data classifies activity by participant, buy/sell and open/close, but covers Cboe exchanges rather than automatically revealing the entire market. [Cboe Open-Close](https://datashop.cboe.com/cboe-options-open-close-volume-summary)
+
+Do not choose a vendor based only on “real-time options data.” Verify:
+
+- Historical NBBO availability.
+- Quote-condition handling.
+- Corrections and busted trades.
+- Complex-order flags.
+- Open-interest timestamp convention.
+- Greeks methodology.
+- Index and underlying timestamps.
+- Redistribution restrictions.
+- Futures-options coverage.
+- Full-depth versus top-of-book data.
+
+---
+
+### Official feeds, normalized APIs, schemas, latency, and storage
 
 ### Primary and official sources
 
@@ -213,8 +866,80 @@ flowchart TD
     I --> K[Alerts and execution checklist]
     J --> L[Backtest and live strategy logic]
 ```
+---
 
-## Dashboard mockups and UX guidelines
+## Dashboard design and visualization
+
+### Operating panels and setup-score design
+
+### Top bar: risk state
+
+Display:
+
+- Instrument and session.
+- Current regime.
+- Forecast volatility.
+- Event countdown.
+- Recommended risk multiplier.
+- Data freshness/quality.
+
+### Panel 1: market regime
+
+- Multi-horizon trend table.
+- RV percentile.
+- Intraday RV versus normal curve.
+- Cross-asset confirmation.
+- Correlation regime.
+
+### Panel 2: price and participation
+
+- Candlestick chart with VWAP and key anchored VWAPs.
+- Volume-profile levels.
+- Breadth time series for indices.
+- Equal-weight versus cap-weight comparison.
+
+### Panel 3: volatility
+
+- ATM IV term structure.
+- IV versus forecast RV.
+- Skew and curvature.
+- Surface-change heatmap.
+- Expected-move bands.
+
+### Panel 4: options positioning
+
+- OI heatmap by strike and expiry.
+- Gamma concentration.
+- Estimated gamma-regime badge.
+- Zero-gamma range with uncertainty band.
+- 0DTE versus non-0DTE exposure.
+
+### Panel 5: order flow and liquidity
+
+- CVD/OFI.
+- Spread and top-of-book depth percentile.
+- Absorption/failed-auction alerts.
+- Session volume curve.
+
+### Panel 6: setup score
+
+Do not use one opaque score. Show component contributions:
+
+$$
+Score =
+w_T Trend+
+w_B Breadth+
+w_V Volatility+
+w_P Positioning+
+w_F Flow-
+w_R Risk.
+$$
+
+Display confidence and data quality separately from bullish/bearish direction.
+
+---
+
+### Single-monitor layout, UX rules, and visualization technology
 
 ### Recommended screen structure
 
@@ -264,40 +989,91 @@ Fourth, time conventions must be explicit. SPX daily expiries, nearly 24x5 SPX t
 | **D3** | Custom volatility-surface and signal-design work | Maximum flexibility; SVG/Canvas/HTML building block. ISC licensed. citeturn34search7turn34search3 | Slowest path to production because you must build much more yourself. |
 
 My own recommendation is straightforward: **TradingView or Lightweight Charts for price**, **ECharts for dense analytical panels**, and **Dash for the fastest quant-research-to-web-app path**. If the team is primarily Python-oriented, Dash is the best default shell; if the team is primarily front-end and wants highly tuned rendering, ECharts plus a separate analytics service is stronger. citeturn35search4turn35search11turn36search7turn7search4
+---
 
-## Validation, risks, and implementation roadmap
+## Implementation roadmap and calculation guidance
 
-### Validation and backtesting
+### Stage 1: minimum viable dashboard
 
-Validation should happen at three levels.
+Build these 10 components:
 
-The first is **calculation validation**. Every IV, Greek, GEX, vanna, and charm series should be benchmarked against a reference engine or external source such as Cboe Hanweck or CME Greeks/IV where possible. If you source and compute both, you can isolate model-input errors from pure coding errors. citeturn16search0turn16search6
+1. Multi-timeframe price trend.
+2. Session and anchored VWAP.
+3. Volume profile and prior-session structure.
+4. Realized volatility and intraday volatility curve.
+5. HAR-RV forecast.
+6. Volatility-adjusted position sizing.
+7. Index breadth.
+8. CVD/basic OFI from the primary futures venue.
+9. ATM IV, skew and term structure.
+10. OI concentration with expected-move bands.
 
-The second is **market-structure validation**. Order-flow and liquidity signals should be tested on horizons that reflect what the underlying data can actually support. Cont, Kukanov, and Stoikov show that short-horizon price changes relate strongly to order-flow imbalance and depth; Gould and Bonart show queue imbalance has predictive power for one-tick-ahead direction. Those are the right references for defining expected horizon and signal half-life. citeturn8search2turn8search6turn22search1
+Suggested update frequencies:
 
-The third is **decision validation**. Signals should be tested as conditional filters, not only as standalone predictors. Examples:
-- realized-vol suppression conditional on positive net gamma,
-- breakout-follow-through conditional on negative gamma plus thin depth,
-- post-event drift conditional on negative vol shock plus positive vanna flow,
-- mean reversion conditional on positive gamma plus stable skew and low OFI. citeturn23search10turn23search1turn23search13turn8search6
+| Metric | Update |
+|---|---|
+| Price/VWAP/CVD | Tick to 1 second |
+| OFI/depth | 100 ms–1 second if the data supports it |
+| Breadth | 5–30 seconds |
+| RV/intraday volatility | 1 minute |
+| Trend | On bar close |
+| IV surface | 30 seconds–5 minutes |
+| OI | Once daily after official publication |
+| HAR forecast | Daily, optionally refreshed intraday |
+| Risk multiplier | 1–5 minutes and after shocks |
 
-### Core risks and edge cases
+### Defensible surface procedure
 
-The main implementation risks are not theoretical. They are data and market-structure mismatches.
+```text
+for each expiry:
+    compute forward and discount factor
+    reject crossed/stale/zero-bid quotes
+    convert bid, midpoint and ask to implied volatility
+    map strikes to log-forward-moneyness
+    fit total variance with smoothness and no-arbitrage constraints
+    publish only the liquid moneyness range
+```
 
-**Dealer-sign ambiguity** is the largest conceptual risk. An OI-based GEX map is useful, but it is still a proxy, because OI does not reveal who is long or short. Treat your GEX and VEX dashboards as structural estimates and validate them continuously against realized-vol and price behavior. citeturn23search0turn23search10
+Start with monotone splines or SVI-style fitting. Do not begin with a complex neural surface model.
 
-**Options trade classification** is another major risk. OPRA disseminates quotes and trades, but not aggressor side, so options “order flow” from OPRA alone is always at least partly inferred. That is acceptable for dashboarding if clearly labeled, but it is weaker than MBO-based futures/equity flow. citeturn21search0turn33search4
+### Defensible GEX procedure
 
-**Lagged OI and positioning** can easily create false precision. OCC states that its open interest figures are derived from the previous day’s settlement, and CME’s official volume/OI is confirmed the morning after the preliminary release. CFTC COT is weekly and Tuesday-based. These are structural signals, not live tape. citeturn39search3turn39search2turn18search19
+```text
+load official start-of-day open interest
+join current option quotes and reference data
+calculate forward-consistent IV and gamma
+calculate unsigned gamma concentration
+apply several dealer-sign scenarios
+reprice chain over a spot grid
+find zero-gamma roots under each scenario
+publish median estimate plus scenario range
+```
 
-**American exercise and dividends** matter for SPY and QQQ. The wrong model will contaminate IV, charm, and pin-risk estimates around ex-dividend dates. SPX is cleaner because it is European exercise and cash-settled. citeturn29search0turn20search10
+Critical cleaning:
 
-**Session and expiry nonlinearity** matters more than many teams expect. Daily SPX expiries, near-24x5 index-option access, and 0DTE mechanics make time decay and gamma decay highly nonlinear, especially in the final trading hours. citeturn20search0turn20search10turn10search15
+- Respect contract multipliers.
+- Separate AM- and PM-settled expirations.
+- Use the correct remaining trading time for 0DTE.
+- Do not apply equity dividend assumptions to futures options.
+- Preserve prior-day OI as prior-day information.
+- Exclude or downweight impossible and extremely wide quotes.
 
-**Spot FX microstructure is venue-specific**, because the market is OTC and decentralized. If your systematic logic needs full-book order-flow pressure, use listed CME FX futures as the cleanest centralized proxy or obtain ECN-specific data; do not over-interpret retail broker quote streams. citeturn9search1turn5search10
+### Thresholds
 
-**Quote quality filtering** is not optional. Cboe’s volatility-index methodology explicitly filters quotes and notes that crossed or null key quotes can prevent proper calculation. Your IV engine should do the same. citeturn38view0
+Prefer rolling empirical percentiles over universal constants:
+
+$$
+z_t^{robust}
+=
+\frac{x_t-\operatorname{median}(x)}
+{1.4826 \times MAD(x)}.
+$$
+
+Calculate by instrument, session and time of day. A fixed CVD or gamma threshold will not transfer cleanly from ES to NQ, gold or silver.
+
+---
+
+### Team, sequencing, and delivery effort
 
 ### Implementation roadmap and effort
 
@@ -341,3 +1117,249 @@ A practical staffing pattern is:
 - **optional execution / microstructure specialist** if full tick-signing and slippage modeling are central.
 
 The best “first shipping” version is not the most exotic version. It is the version that gets these things right, in this order: **instrument conventions, timestamp discipline, clean IV extraction, stable surface fitting, dealer-flow map, and tradability filters**. If that core is correct, the dashboard will already be useful for both discretionary and systematic workflows; if it is wrong, extra sophistication will only make the mistakes harder to see. citeturn20search10turn29search0turn31view0turn8search6
+---
+
+## Backtesting, validation, and model governance
+
+### Dataset construction
+
+Every row must record what was actually available at that moment:
+
+- Original exchange timestamp.
+- Vendor receipt timestamp where available.
+- Publication delay.
+- OI effective date.
+- Quote and trade corrections.
+- Contract rolls and expiry rules.
+- Constituents known on that historical date.
+
+### Testing structure
+
+Use:
+
+1. Initial training period.
+2. Validation period for model selection.
+3. Untouched test period.
+4. Rolling or expanding walk-forward retraining.
+5. Separate results by volatility, trend and liquidity regimes.
+
+Do not randomly shuffle time-series observations.
+
+### Evaluation by signal type
+
+| Signal type | Suitable evaluation |
+|---|---|
+| Directional | Net return, hit rate, information coefficient, drawdown |
+| Volatility forecast | QLIKE, MSE on log variance, calibration |
+| Regime classification | Transition accuracy and conditional return distributions |
+| Levels/walls | Touch, reject, break and follow-through probabilities |
+| Flow | Forward returns by horizon and decay curve |
+| Risk model | VaR exceptions, expected shortfall and realized drawdown |
+| Composite | Incremental value over a simpler benchmark |
+
+### Required realism
+
+Include:
+
+- Bid/ask spreads.
+- Slippage as a function of volatility and depth.
+- Commissions and data cost.
+- Futures roll costs.
+- Option surface staleness.
+- Latency.
+- Partial fills.
+- Market impact if intended size is meaningful.
+- Separate overnight and intraday returns.
+
+### Avoiding false discoveries
+
+- Pre-register the economic logic and expected sign.
+- Maintain a research ledger of every tested variant.
+- Apply false-discovery-rate controls or much higher significance thresholds.
+- Prefer stable parameter regions over the single best parameter.
+- Test whether the signal adds value after simpler factors.
+- Cluster correlated indicators before building composites.
+- Run placebo timestamps and shuffled-event tests.
+- Measure signal decay.
+
+Financial-factor research faces unusually severe multiple-testing problems; conventional $t>2$ thresholds are often inadequate after extensive strategy mining. [Harvey, Liu and Zhu](https://academic.oup.com/rfs/article/29/1/5/1843824)
+
+For GEX specifically, compare:
+
+- Unsigned gamma.
+- Several dealer-sign assumptions.
+- Vendor estimates.
+- Flow-adjusted estimates.
+- Lagged versus same-day OI.
+- Positive/negative gamma interacted with liquidity.
+- Results excluding major macro-event days.
+
+If the signal works only for one sign convention and one arbitrary scale, it is not robust.
+
+---
+
+### Core market-structure and data risks
+
+### Core risks and edge cases
+
+The main implementation risks are not theoretical. They are data and market-structure mismatches.
+
+**Dealer-sign ambiguity** is the largest conceptual risk. An OI-based GEX map is useful, but it is still a proxy, because OI does not reveal who is long or short. Treat your GEX and VEX dashboards as structural estimates and validate them continuously against realized-vol and price behavior. citeturn23search0turn23search10
+
+**Options trade classification** is another major risk. OPRA disseminates quotes and trades, but not aggressor side, so options “order flow” from OPRA alone is always at least partly inferred. That is acceptable for dashboarding if clearly labeled, but it is weaker than MBO-based futures/equity flow. citeturn21search0turn33search4
+
+**Lagged OI and positioning** can easily create false precision. OCC states that its open interest figures are derived from the previous day’s settlement, and CME’s official volume/OI is confirmed the morning after the preliminary release. CFTC COT is weekly and Tuesday-based. These are structural signals, not live tape. citeturn39search3turn39search2turn18search19
+
+**American exercise and dividends** matter for SPY and QQQ. The wrong model will contaminate IV, charm, and pin-risk estimates around ex-dividend dates. SPX is cleaner because it is European exercise and cash-settled. citeturn29search0turn20search10
+
+**Session and expiry nonlinearity** matters more than many teams expect. Daily SPX expiries, near-24x5 index-option access, and 0DTE mechanics make time decay and gamma decay highly nonlinear, especially in the final trading hours. citeturn20search0turn20search10turn10search15
+
+**Spot FX microstructure is venue-specific**, because the market is OTC and decentralized. If your systematic logic needs full-book order-flow pressure, use listed CME FX futures as the cleanest centralized proxy or obtain ECN-specific data; do not over-interpret retail broker quote streams. citeturn9search1turn5search10
+
+**Quote quality filtering** is not optional. Cboe’s volatility-index methodology explicitly filters quotes and notes that crossed or null key quotes can prevent proper calculation. Your IV engine should do the same. citeturn38view0
+---
+
+## Indicators to avoid or treat cautiously
+
+### Exclude from the primary signal engine
+
+- Max pain.
+- Raw call/put volume.
+- Raw premium totals.
+- Social-media unusual-options alerts.
+- Generic fear/greed gauges.
+- Unverified “dark-pool levels.”
+- Unconstrained zero-gamma calculations.
+- Higher-order Greek surfaces without position information.
+- Composite scores whose weights cannot be explained.
+
+### Keep only as context
+
+- Call and put walls.
+- Put/call ratios.
+- Net premium flow.
+- 0DTE volume totals.
+- Vanna/charm projections.
+- COT extremes.
+- Volume-profile nodes.
+- Dealer gamma estimates.
+
+The right question is not “Did price touch the wall?” It is:
+
+> Conditional on volatility, distance, trend, liquidity, breadth and recent flow, did the level improve the forecast beyond a simpler price-only model?
+
+---
+
+## Final recommended MVP
+
+The MVP should contain four screens.
+
+### Screen 1: decision state
+
+- Trend: intraday/daily/weekly.
+- Forecast volatility.
+- Breadth.
+- Liquidity.
+- Macro-event state.
+- Risk multiplier.
+- Long/short/neutral setup score with component breakdown.
+
+### Screen 2: execution
+
+- Price.
+- Session and anchored VWAP.
+- Volume profile.
+- CVD/OFI.
+- Spread/depth percentile.
+- Prior-day and overnight levels.
+
+### Screen 3: volatility and options
+
+- ATM IV term structure.
+- Skew.
+- IV versus HAR-RV.
+- Expected move.
+- OI heatmap.
+- Expiry concentration.
+
+### Screen 4: validation
+
+- Recent signal performance.
+- Performance by regime.
+- Data-quality status.
+- Model drift.
+- Current thresholds versus historical distribution.
+
+This MVP offers substantially more realistic value than immediately building dealer-vanna surfaces or a retail options-flow scanner.
+
+---
+
+## Advanced roadmap
+
+### Stage 2: advanced dashboard
+
+Add:
+
+- Arbitrage-controlled IV surfaces.
+- Scenario-based dealer gamma.
+- Zero-gamma uncertainty bands.
+- Gamma by expiry and strike.
+- 0DTE versus non-0DTE segmentation.
+- Flow classification with complex-order handling.
+- Delta/vega/gamma-adjusted flow.
+- Vanna and charm scenario matrices.
+- COT normalization.
+- Cross-asset volatility and correlation regimes.
+- Automated event studies.
+
+### Stage 3: institutional-grade system
+
+Add:
+
+- Cboe participant/open-close or equivalent proprietary data.
+- Full-depth CME books.
+- Direct-feed rather than consolidated-feed timestamps.
+- Inventory reconstruction from contract inception.
+- Multi-venue trade synchronization.
+- Surface models with calendar and butterfly no-arbitrage constraints.
+- Probabilistic volatility and return distributions.
+- Execution-cost and fill-probability models.
+- Online model monitoring.
+- Portfolio-wide exposure aggregation.
+- Scenario stress testing for gap, volatility and liquidity shocks.
+
+The institutional advantage would come less from displaying more Greeks and more from possessing better data about positions, order type, participant category, latency, liquidity and actual execution costs.
+
+---
+
+## Selected references and data resources
+
+### Academic and regulatory research
+
+- Amaya, D., Garcia-Ares, P., Pearson, N. D., and Vasquez, A. [“0DTE Index Options and Market Volatility: How Large is Their Impact?”](https://cdn.cboe.com/resources/education/research_publications/gammasqueezes.pdf)
+- Barbon, A., and Buraschi, A. [“Gamma Fragility.”](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3725454)
+- Bollerslev, T., Tauchen, G., and Zhou, H. [“Expected Stock Returns and Variance Risk Premia.”](https://academic.oup.com/rfs/article-pdf/22/11/4463/24429122/hhp008.pdf)
+- Cont, R., Kukanov, A., and Stoikov, S. [“The Price Impact of Order Book Events.”](https://academic.oup.com/jfec/article/12/1/47/816163)
+- Corsi, F. [“A Simple Long Memory Model of Realized Volatility.”](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=626064)
+- Harvey, C. R., Liu, Y., and Zhu, H. [“…and the Cross-Section of Expected Returns.”](https://academic.oup.com/rfs/article/29/1/5/1843824)
+- U.S. Securities and Exchange Commission. [“Simple Roles for Complex Options.”](https://www.sec.gov/files/dera-simp-rule-complx-opt-2503.pdf)
+
+### Exchange, market and data documentation
+
+- Bank for International Settlements. [2025 Triennial Survey of OTC FX turnover](https://www.bis.org/statistics/rpfx25_fx.htm)
+- Bank for International Settlements. [“Global FX Markets When Hedging Takes Centre Stage”](https://www.bis.org/publ/qtrpdf/r_qt2512b.htm)
+- Cboe. [Volatility Index Mathematics Methodology](https://cdn.cboe.com/resources/indices/Cboe_Volatility_Index_Mathematics_Methodology.pdf)
+- Cboe DataShop. [Open-Close Volume Summary](https://datashop.cboe.com/cboe-options-open-close-volume-summary)
+- CME Group. [CVOL methodology](https://www.cmegroup.com/market-data/cme-group-benchmark-administration/files/cvol-methodology.pdf)
+- CME Group. [Open-Interest Heatmap](https://www.cmegroup.com/tools-information/quikstrike/open-interest-heatmap.html)
+- CME Group. [Real-Time Futures and Options Data API](https://www.cmegroup.com/market-data/real-time-futures-and-options-data-api.html)
+- CFTC. [Commitments of Traders](https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm)
+- OPRA. [Options Price Reporting Authority](https://www.opraplan.com/)
+- Databento. [OPRA pricing plans](https://databento.com/blog/introducing-new-opra-pricing-plans)
+- ThetaData. [Options-data pricing](https://www.thetadata.net/pricing)
+
+---
+
+## Consolidation note
+
+This master report removes repeated explanations, retains the deep-research report’s stronger model-selection, market-data, architecture, latency, storage, and visualization guidance, and integrates the professional report’s stronger treatment of forecast volatility, trend, breadth, risk sizing, playbooks, evidence ranking, backtesting, governance, and feature prioritization.

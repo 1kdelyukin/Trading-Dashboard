@@ -1,240 +1,218 @@
 # Product Requirements
 
-Status: proposed baseline for human approval  
-Source: `docs/product-research.md`  
-Initial market: S&P 500 futures/index ecosystem, centered on ES  
-Product boundary: decision support and research; no order routing or autonomous trading
+Status: proposed baseline revised 2026-07-10
+Primary traded instrument: `BYBIT_TRADFI_NAS100_CFD`
+Platform/server/symbol: Bybit TradFi via MetaTrader 5 / `Bybit-Live-6` / `NAS100` (`NAS100 Cash`)
+Product boundary: single-user local information, analytics and read-only calculations; no trade execution
 
 ## 1. Product statement
 
-Build a professional quantitative market-state dashboard that explains the current regime, participation, volatility, liquidity, and risk for one market at a time. The product must show evidence and data quality separately from directional interpretation. It must not present estimated dealer inventory, inferred trade intent, or expected-move ranges as observed facts.
+Build a professional personal market-state dashboard whose native price is the exact Bybit TradFi NAS100 cash CFD the owner trades. Combine that broker-native view with explicitly mapped analytical proxies from NQ/MNQ, NDX, QQQ, options and constituents when their data tier supports the analytic. Never display a proxy or mapped level as a native Bybit observation.
 
-The smallest useful first product is an ES-focused, replayable dashboard. It consumes timestamped market data, computes a documented set of analytics, renders their state and freshness, and reproduces the same result in offline replay. The architecture may later add the rest of the S&P 500 complex and other asset classes through adapters, not through parallel first implementations.
+The product answers:
 
-## 2. Users and decisions
+1. What is Bybit NAS100's current bid, ask, spread, session state and feed health?
+2. What do the broker-native trend, realized volatility and session levels show?
+3. What do centralized futures, cash-index, ETF, options and constituent references add at their verified capability tier?
+4. How does a native reference level map into current Bybit NAS100 points, with what age and confidence?
+5. What information is native, delayed, mapped, inferred, stale, unavailable or under maintenance?
+6. What informational entry, stop and position calculations follow from the exact Bybit contract metadata?
 
-Primary users are a quantitative discretionary trader and a quant researcher. A production operations user is secondary.
+## 2. Users and safety boundary
 
-The dashboard must answer, in order:
+The owner is the only user. The application runs locally and is read-only.
 
-1. Is the market trending, ranging, or dislocated?
-2. How unusual is realized volatility for this instrument, session, and time of day?
-3. Where are accepted value and relevant session levels?
-4. Do participation and accessible order flow confirm the move?
-5. What data is stale, missing, inferred, or low-confidence?
-6. What risk multiplier is justified by forecast volatility and liquidity?
+Allowed:
 
-It is not a trade recommendation engine. Any long/neutral/short presentation is an explainable summary of components, never a claim of expected profit.
+- symbol metadata, ticks, bars, bid/ask and optional market depth from the authenticated MT5 terminal;
+- informational entry, stop, contract and position calculations;
+- read-only positions/account information only behind explicit enablement;
+- external analytical references and mappings.
 
-## 3. Scope by release horizon
+Prohibited:
+
+- `order_send` or any equivalent wrapper/port;
+- order creation, modification or cancellation;
+- automated execution;
+- exposing broker/account access remotely;
+- implying that an analytic is investment advice or guaranteed direction.
+
+## 3. Instrument roles
+
+| Instrument | Required role |
+|---|---|
+| `BYBIT_TRADFI_NAS100_CFD` | Primary displayed bid/ask/mid; spread; entry/stop/position calculations; Bybit session levels; exact broker health and quote semantics. |
+| `CME_NQ_FRONT` | Primary all-session analytical proxy for centralized volume, VWAP, CVD, OFI, depth, liquidity and overnight structure when a qualifying tier supplies those fields. |
+| `CME_MNQ_FRONT` | Secondary futures reference with separately normalized size/liquidity. |
+| `NDX` | Cash-index reference and coordinate system for NDX options. |
+| `QQQ` | ETF cash-session volume/activity proxy and QQQ-options underlier. |
+| NQ/MNQ options | Futures-options context, never merged with NDX/QQQ options without conversion. |
+| NDX options | Index-options context referenced to NDX. |
+| QQQ options | ETF-options context referenced to QQQ. |
+| Nasdaq-100 constituents | Breadth and weighted contribution during applicable equity sessions only. |
+
+Vantage and TradingView are not primary price sources. Any `VANTAGE:NAS100` mapping is invalid for the target instrument.
+
+## 4. Scope by release horizon
+
+### Feasibility spike — next implementation phase
+
+Connect read-only to the local authenticated Bybit MT5 terminal; discover and calibrate `NAS100`; measure metadata, ticks, bars, volumes, depth, timezone, sessions, maintenance, history and reconnect behavior; archive live bid/ask; create safe recorded fixtures; and test a preliminary synthetic cross-instrument mapping interface.
 
 ### Prototype
 
-A local, offline ES vertical slice using licensed, user-supplied, or synthetic fixtures. It loads a bounded historical session, normalizes it, calculates price/trend/VWAP/volume-profile/realized-volatility analytics, and renders one replayable market-state screen with provenance and freshness.
+A complete offline replay using recorded/synthetic Bybit fixtures. It presents native bid/ask/spread, broker sessions, trend/volatility/session-level analytics, source health and mapping-classification behavior.
 
 ### MVP
 
-One market, ES futures:
+- Live/read-only Bybit NAS100 ticks and bars through MT5.
+- Durable bid/ask tick archive and replay.
+- Exact symbol/contract metadata and informational entry/stop/position calculations.
+- Broker-native trend, realized volatility, session levels and honest tick-volume/quote-pressure metrics.
+- Tier 2 delayed/public NQ/NDX/settlement/macro references when approved.
+- Explicit cross-instrument mapping with age/confidence/quality.
+- Local source/maintenance/session health and data provenance.
+- No Tier 3 dependency required for release.
 
-- ES price bars, trades, and top-of-book when the approved feed provides them.
-- Session and calendar correctness, including futures trading date and roll mapping.
-- Multi-horizon trend, session/anchored VWAP, volume profile, realized volatility, intraday volatility curve, HAR-RV forecast, and an explainable risk multiplier.
-- CVD, spread, and basic order-flow imbalance only when trade/quote fields pass quality gates.
-- S&P 500 breadth and basic SPX options context are explicitly deferred to separately licensed production slices.
-- Replay, data-quality status, analytic provenance, and walk-forward validation.
-- Read-only dashboard; no brokerage credentials, orders, portfolios, or alerts sent to third parties.
+### Production-quality personal version
 
-### Production version
-
-The MVP analytics with a supported live vendor adapter, operational monitoring, authentication, tested recovery, correction handling, entitlements, reproducible model releases, and measured service objectives. After core hardening, separately gated production slices may add S&P 500 breadth and basic SPX volatility/options context. Production remains a modular monolith until measured load requires another topology.
+Harden local retention, recovery, reconnect/backfill, monitoring and upgrades; add approved Tier 2 references; later add XAU then FX as separate vertical slices. Tier 3 capabilities remain gated.
 
 ### Future research
 
-Other asset classes; arbitrage-controlled volatility surfaces; scenario-based GEX; 0DTE segmentation; classified options flow; vanna/charm scenarios; COT and macro regimes; full-depth books; execution models; portfolio aggregation; and participant/inventory reconstruction. Each requires a separate evidence and data-licensing gate.
+Licensed live NQ depth/trades, CVD/OFI, options surfaces/flow, GEX/vanna/charm and live constituent breadth. None is implemented or shown as available before a Tier 3 source is approved and validated.
 
-## 4. Product requirements
+## 5. Product requirements
 
 | ID | Requirement | Release |
 |---|---|---|
-| PR-01 | Deliver a complete, independently useful vertical slice for ES before adding a second market. | Prototype |
-| PR-02 | Present regime, structure, volatility, participation, and risk in a fixed decision order. | MVP |
-| PR-03 | Display source, event time, as-of time, calculation version, freshness, and confidence for every analytic family. | Prototype/MVP |
-| PR-04 | Support deterministic historical replay using the same domain calculations as live mode. | Prototype |
-| PR-05 | Keep observed values, derived values, inferred values, and scenario values visually and semantically distinct. | MVP |
-| PR-06 | Permit a vendor to be replaced without changing domain analytics or UI contracts. | MVP |
-| PR-07 | Provide evidence-backed validation and simple baselines before a signal can affect the risk or setup summary. | MVP |
-| PR-08 | Degrade explicitly when inputs are stale or missing; never silently carry forward a market state. | MVP |
-| PR-09 | Make every composite contribution inspectable and keep confidence separate from direction. | MVP |
-| PR-10 | Add asset classes only through an approved market convention, data contract, test corpus, and validation report. | Production/future |
+| PR-01 | Use `BYBIT_TRADFI_NAS100_CFD` as the native target instrument. | Spike |
+| PR-02 | Keep every proxy instrument separately identified and role-scoped. | Spike/MVP |
+| PR-03 | Present native, reference-native and mapped values with distinct semantics and visual treatment. | Prototype |
+| PR-04 | Display source tier, event/as-of time, delay, age, quality and analytic/mapping version. | Prototype/MVP |
+| PR-05 | Support deterministic replay using the same domain calculations as live processing. | Prototype |
+| PR-06 | Degrade explicitly on stale, disconnected, maintenance or unavailable inputs. | MVP |
+| PR-07 | Preserve read-only MT5 safety at compile/design/runtime/test boundaries. | All |
+| PR-08 | Store all internal timestamps in UTC and render approved timezones/session states. | Spike/MVP |
+| PR-09 | Provide informational contract/position calculations from exact Bybit metadata, never guessed defaults. | MVP |
+| PR-10 | Add XAU then FX only after the Nasdaq vertical is validated. | Production/future |
 
-## 5. Functional requirements
+## 6. Functional requirements
 
-### Data and replay
-
-| ID | Requirement |
-|---|---|
-| FR-01 | Import bounded ES bar/trade/quote fixtures with declared schema, timezone, venue, units, and license provenance. |
-| FR-02 | Normalize provider symbols to immutable internal instrument identifiers and dated futures contracts. |
-| FR-03 | Assign each event both an exchange event time and a system observation/as-of time; preserve provider sequence and correction metadata when available. |
-| FR-04 | Detect duplicate, out-of-order, missing, crossed, locked, impossible, and stale observations. |
-| FR-05 | Replay a selected session at controllable speed and seek to a timestamp without using future records. |
-| FR-06 | Persist raw immutable inputs separately from curated bars and derived analytics. |
-
-### Analytics
+### Bybit MT5 adapter
 
 | ID | Requirement |
 |---|---|
-| FR-10 | Calculate multi-horizon returns/trend using explicit bar close and session conventions. |
-| FR-11 | Calculate session VWAP and named anchored VWAPs from eligible trade or bar volume. |
-| FR-12 | Calculate a configurable, deterministic volume profile with value area and high/low-volume nodes. |
-| FR-13 | Calculate realized variance/volatility over documented sampling intervals without mixing overnight and regular-session returns. |
-| FR-14 | Compare intraday realized variance with a historical time-of-day baseline. |
-| FR-15 | Train and evaluate a HAR-RV baseline with point-in-time inputs and walk-forward splits. |
-| FR-16 | Calculate an explainable volatility-target risk multiplier with configured caps and quality overrides. |
-| FR-17 | Calculate CVD/OFI/spread only from fields that support the stated method and label classification uncertainty. |
-| FR-18 | When options data is approved, calculate forward-consistent IV, basic term/skew measures, expected move, and OI concentration with quote-quality filters. |
-| FR-19 | Store analytic definition, parameters, input watermark, code/model version, and output quality status. |
+| FR-01 | Connect only to the locally running already authenticated terminal and verify server `Bybit-Live-6`. |
+| FR-02 | Discover the exact NAS100 symbol rather than assuming a source alias. |
+| FR-03 | Export complete `symbol_info` metadata, including contract/tick/lot/trading properties exposed by MT5. |
+| FR-04 | Read current tick and record bid, ask, mid, spread, event time and observation time. |
+| FR-05 | Retrieve historical ticks and OHLC bars with requested/returned boundaries and completeness. |
+| FR-06 | Determine whether tick volume and real volume are present and what they mean. |
+| FR-07 | Test market-depth subscription/read only when the broker exposes it. |
+| FR-08 | Measure live tick update frequency and timestamp behavior. |
+| FR-09 | Calibrate broker server timezone and observe trading/maintenance gaps. |
+| FR-10 | Archive live bid and ask ticks atomically to partitioned Parquet. |
+| FR-11 | Reconnect safely and backfill the recoverable tick gap without duplicates. |
+| FR-12 | Generate redacted/terms-safe recorded fixtures for automated tests. |
+| FR-13 | Default historical MT5 bars to `bid_based_unverified` until evidence changes the classification. |
+| FR-14 | Never import or call an MT5 trade/order function. |
 
-### API and presentation
-
-| ID | Requirement |
-|---|---|
-| FR-20 | Expose versioned read APIs for instruments, sessions, bars, analytic series, latest state, quality issues, and replay control. |
-| FR-21 | Render price/structure, regime/volatility, participation/liquidity, risk, and quality/provenance panels on one desktop screen. |
-| FR-22 | Synchronize cursor/time selection across panels and prevent panes from mixing incompatible as-of times without a warning. |
-| FR-23 | Show units, session, horizon, update cadence, source, and observed/derived/inferred/scenario class in tooltips or detail views. |
-| FR-24 | Allow a user to inspect why a state or risk multiplier changed. |
-| FR-25 | Export a reproducible validation report and machine-readable analytic data for a bounded interval, subject to data entitlements. |
-
-### Validation and operations
+### Sessions and time
 
 | ID | Requirement |
 |---|---|
-| FR-30 | Compare analytics against frozen golden fixtures and independent reference calculations. |
-| FR-31 | Evaluate forecasts with walk-forward splits and regime-separated metrics; random time-series shuffling is prohibited. |
-| FR-32 | Record ingestion and model runs, failures, row counts, watermarks, and quality summaries. |
-| FR-33 | Surface data lag and last successful calculation in the UI and health endpoints. |
-| FR-34 | Prevent a feed, analytic, or chart feature from shipping until its redistribution and display rights are documented. |
+| FR-20 | Store UTC internally and support display in `America/Toronto`, `America/New_York`, UTC and calibrated Bybit server time. |
+| FR-21 | Model Asia, London, New York pre-market, New York regular cash, New York post-market, broker maintenance, exchange maintenance and closed. |
+| FR-22 | Treat scheduled maintenance as an expected session state, not a feed failure. |
+| FR-23 | Mark constituent breadth closed/unavailable outside its valid equity session; never carry it forward as live. |
 
-## 6. Non-functional requirements
+### Cross-instrument mapping
 
-Targets below are proposed; production service levels require approval after vendor selection and load measurement.
+| ID | Requirement |
+|---|---|
+| FR-30 | Synchronize Bybit and reference observations within an explicit tolerance before estimating a mapping. |
+| FR-31 | For comparable index-point instruments, calculate `basis = bybit_mid - reference_mid` and estimate a configurable robust rolling basis. |
+| FR-32 | Map a reference level as `reference_level + robust_rolling_basis`. |
+| FR-33 | Reset/invalidate around NQ/MNQ rollover, stale inputs, insufficient samples and abnormal dislocations. |
+| FR-34 | Map QQQ through percentage return, scaling or rolling regression; raw point offsets are prohibited. |
+| FR-35 | Retain source/target instruments, native level, method/version, synchronized timestamp, coefficient, mapped level, sample/window, age, confidence and quality. |
+
+### Analytics and presentation
+
+| ID | Requirement |
+|---|---|
+| FR-40 | Calculate broker-native returns, trend, realized volatility and session levels from verified Bybit inputs. |
+| FR-41 | Calculate exact trade-based VWAP/CVD/OFI only from a qualifying centralized trade/book feed; broker tick-volume proxies must use distinct names. |
+| FR-42 | Calculate bid/ask spread and broker quote-pressure proxies without calling them exchange order flow. |
+| FR-43 | Calculate entry distance, stop distance, point value and hypothetical/explicitly enabled position exposure from discovered symbol metadata. |
+| FR-44 | Expose native Bybit, native reference and mapped values separately through versioned APIs and UI. |
+| FR-45 | Display component quality and source tier independently from directional interpretation. |
+
+## 7. Non-functional requirements
 
 | ID | Requirement | Proposed target |
 |---|---|---|
-| NFR-01 Determinism | Same immutable inputs, configuration, and model version produce equivalent outputs. | Exact for discrete outputs; documented tolerance for floating point |
-| NFR-02 Point-in-time correctness | No analytic may consume an event, publication, OI figure, constituent list, or model unavailable at its as-of time. | Zero known look-ahead violations |
-| NFR-03 Freshness | The UI exposes freshness; stale status suppresses affected summaries. | Configured per dataset, not one global limit |
-| NFR-04 Performance | Bounded API/UI performance at MVP scale. | p95 API under 300 ms for cached/latest state; initial dashboard under 2 s on target workstation |
-| NFR-05 Replay | A normal ES session replays deterministically from local curated data. | At least 20x wall-clock without skipped analytic states on reference hardware |
-| NFR-06 Availability | Production target after hardening. | 99.5% during configured monitored session, excluding approved vendor outages |
-| NFR-07 Auditability | Every displayed value traces to source watermark and analytic version. | 100% of state payloads |
-| NFR-08 Security | Secrets are not stored in source or browser bundles; least privilege and authenticated production access. | Secret scanning and access tests in CI |
-| NFR-09 Observability | Structured logs, metrics, run IDs, lag, error counts, and quality counts. | Required before live pilot |
-| NFR-10 Maintainability | Domain calculations do not import vendor or web frameworks. | Enforced by architecture tests |
-| NFR-11 Accessibility | Keyboard navigation, non-color status cues, readable contrast, and reduced-motion support. | WCAG 2.2 AA for primary workflows |
-| NFR-12 Portability | Local development and CI use documented commands and pinned lockfiles. | Fresh-clone bootstrap test |
+| NFR-01 Determinism | Same immutable input/config/version produces equivalent results. | Tested canonical hash/tolerance |
+| NFR-02 Point-in-time correctness | No future tick, delayed publication, rollover knowledge or constituent state leaks into replay. | Zero known violations |
+| NFR-03 Read-only safety | MT5 integration cannot send, create, modify or cancel an order. | Forbidden symbols/imports/ports plus runtime tests |
+| NFR-04 Freshness | Each component applies a source/tier-specific stale policy. | Never one global freshness label |
+| NFR-05 Tick durability | Successfully accepted live bid/ask ticks are archived atomically and recoverably. | No silent loss; gaps explicitly recorded |
+| NFR-06 Reconnect | Disconnect/reconnect never duplicates records or silently skips an unreported gap. | Recorded gap/backfill result |
+| NFR-07 Auditability | Native and mapped values trace to source observations and versions. | 100% state payload coverage |
+| NFR-08 Security | Localhost default; secrets/account data excluded from Git/logs/browser. | CI and runtime checks |
+| NFR-09 Maintenance awareness | Scheduled broker/exchange maintenance does not raise false source-failure alerts. | Calendar/observed-gap tests |
+| NFR-10 Maintainability | Domain calculations do not import MT5, source SDK or web framework. | Architecture test |
+| NFR-11 Accessibility | Non-color status cues, keyboard access and readable contrast. | WCAG 2.2 AA primary flows |
 
-## 7. Mathematical analytics requirements
+## 8. Data capability requirements
 
-The normative formulas, units, quality gates, and test invariants are in `docs/ANALYTICS_SPEC.md`. Required MVP families are:
-
-- log returns and multi-horizon trend;
-- VWAP and deterministic volume profile;
-- realized variance/volatility and time-of-day normalization;
-- HAR-RV forecast and forecast evaluation;
-- volatility-target risk multiplier;
-- CVD/basic OFI and liquidity, if qualifying tick/quote data exists;
-- basic IV/skew/term/expected-move/OI context, if licensed options data exists.
-
-GEX, zero gamma, vanna, charm, higher-order Greeks, trade-intent classification, and risk-neutral density are research features, not MVP requirements.
-
-## 8. Data requirements
-
-| Dataset | Minimum fields | Cadence | MVP status |
-|---|---|---|---|
-| ES reference data | venue, product, contract, multiplier, tick size/value, currency, expiry, trading hours, timezone | on change | Required |
-| ES bars | event interval, OHLC, volume, trade count if available, contract | 1 minute plus daily | Required |
-| ES trades | event time, price, size, sequence, conditions/aggressor if supplied | event | Required for trade-based execution analytics; otherwise excluded |
-| ES top of book | event time, bid/ask price and size, sequence, conditions | event or snapshot | Conditional MVP |
-| Trading calendar | session open/close/breaks, holidays, early closes, trading date | maintained | Required |
-| Historical RV training | point-in-time intraday bars over an approved history | daily append | Required for HAR/intraday baselines |
-| S&P constituents | effective dates, symbol mapping, corporate actions, prices/volume | intraday/daily | Production Phase 6 |
-| SPX option quotes | event time, bid/ask, strike, expiry, call/put, style, settlement, multiplier | snapshot/intraday | Production Phase 7 |
-| Option OI | contract, effective/publication dates, OI, source | daily | Production Phase 7 |
-| Rates/dividends/forwards | curve as-of time and applicable carry inputs | daily/intraday | Required only with options slice |
-| Macro events | event time, timezone, expected/actual/revision, source | scheduled/as released | Future unless a licensed source is approved |
-
-No provider-derived Greek is ground truth. If stored, it must retain provider methodology/version and remain distinguishable from internal calculations.
+| Tier | Available/expected fields | Required labeling |
+|---|---|---|
+| Tier 1 — Bybit MT5 | Exact Bybit bid/ask, spread, current/historical ticks/bars, broker tick volume, optional real volume/depth, symbol metadata, optional read-only positions/account. | `broker_native`; never centralized volume |
+| Tier 2 — public/delayed | Delayed NQ/MNQ, NDX, settlements, constituents/weights, macro. | `delayed`/publication timestamp; never live |
+| Tier 3 — licensed real time | Live NQ trades/depth, options, flow, surfaces, exposures and live breadth. | `licensed_live`; unavailable until approved |
 
 ## 9. Infrastructure requirements
 
-- A versioned monorepo with backend, frontend, domain, adapter, migration, and test boundaries.
-- A modular monolith: separate runtime processes are allowed, but one deployable codebase and database are the default.
-- PostgreSQL for application metadata and curated query data; Parquet for immutable/replayable analytical files; DuckDB for local research over Parquet.
-- No Kafka, ClickHouse, Kubernetes, microservices, or direct-feed handler in prototype/MVP.
-- Idempotent ingestion, schema migrations, provider watermarks, correction policy, backups, and restore tests before production.
-- Provider adapters behind ports; synthetic and frozen fixtures are first-class adapters.
-- Containerized local dependencies may use Docker Compose, but core tests must run without a cluster.
-- CI gates for lint, types, unit/property/contract/integration tests, frontend tests, secret scanning, dependency audit, and docs links.
+- Official MetaTrader 5 Python terminal adapter isolated behind a read-only port.
+- Local modular monolith using SQLite for application state and partitioned Parquet/DuckDB for ticks/research.
+- Raw/curated/derived layers with immutable run/partition manifests.
+- Source capability registry so unavailable Tier 3 analytics cannot appear enabled.
+- Mapping engine independent of source adapters and UI.
+- No Kafka, ClickHouse, Kubernetes, microservices or paid CME integration for the spike/MVP.
 
 ## 10. UI requirements
 
-The MVP is one responsive desktop workspace, not four disconnected screens:
+- Primary price header always identifies Bybit TradFi `NAS100 Cash`, server state, bid, ask, spread and native timestamp.
+- Session strip shows Asia/London/New York segment/maintenance/closed plus timezone selector.
+- Every level uses one of three badges: `BYBIT NATIVE`, `REFERENCE NATIVE`, `MAPPED TO BYBIT`.
+- Mapped tooltips show source level, source instrument, method, coefficient/basis, sample/window, mapping age, confidence and invalidation reason.
+- Tier 2 delay and Tier 3 unavailability are visually prominent.
+- Constituent breadth shows closed/unavailable outside valid sessions.
+- Account/position panel is absent unless explicitly enabled.
 
-- Top state strip: instrument/contract, session, event countdown if available, regime, forecast volatility, risk multiplier, and data health.
-- Price and structure: candles, session/anchored VWAP, profile levels, prior-session/overnight levels.
-- Regime and volatility: horizon trend, RV percentile, intraday RV versus baseline, HAR forecast.
-- Participation and liquidity: volume state and CVD/OFI/spread when supported. A separately licensed production extension may add breadth.
-- Options context: absent from the MVP and added only in its gated production slice.
-- Validation and provenance drawer: freshness, quality issues, analytic definition/version, recent calibration, and excluded components.
+## 11. Explicit exclusions for the current task
 
-State changes take visual priority over raw values. Direction, confidence, and data quality use separate encodings. Red/green cannot be the only distinction. All timestamps show timezone and trading date.
+- Running the MT5 spike or claiming discovered values during this documentation-only revision.
+- `order_send`, order creation/modification/cancellation and automated trading.
+- Paid CME/OPRA/Nasdaq feeds.
+- Live CME CVD/OFI/depth, live options, options flow, IV surfaces, GEX, zero gamma, vanna or charm.
+- Treating Bybit tick volume as centralized NQ volume.
+- Treating Tier 2 delayed values as live.
+- Treating NQ/NDX/QQQ/native Bybit points as identical or silently mapped.
 
-## 11. Explicit exclusions
+## 12. Source-document corrections
 
-Prototype and MVP exclude:
-
-- order entry, broker connectivity, auto-trading, portfolio accounting, and individualized advice;
-- multi-asset navigation or partial implementations for NQ, FX, metals, or silver;
-- S&P breadth and SPX/options data or analytics;
-- direct OPRA/CME binary feed handling and full-depth reconstruction;
-- Kafka, ClickHouse, Redis as a required dependency, Kubernetes, and microservices;
-- public claims of actual dealer position, exact gamma flip, or option trade intent;
-- scenario GEX, vanna/charm, higher-order Greek dashboards, unusual-options scanners, max pain, social sentiment, and opaque composite scores;
-- neural volatility surfaces and online/reinforcement learning;
-- mobile-first layouts and third-party notification integrations.
-
-## 12. Ambiguities and inconsistencies in the source research
-
-| Finding | Resolution in this specification |
+| Previous assumption | Correction |
 |---|---|
-| “Dashboard” alternates between discretionary display, systematic signal store, and execution workflow. | MVP is read-only discretionary/research decision support; execution is out of scope. |
-| Stage 1 lists ten large components across price, breadth, microstructure, options, and risk but gives no market or data entitlement gate. | Split into independently releasable ES/S&P slices with explicit data gates. |
-| The document recommends Kafka/ClickHouse for a “serious” build while also describing a retail prototype. | Modular monolith, PostgreSQL, and Parquet until measured triggers justify change. |
-| It calls dealer gamma “highest” operational priority but only Tier 3 by evidence/build priority. | Evidence/build priority governs MVP; GEX is future research. |
-| “Real time” ranges from 100 ms to five minutes and includes daily/weekly publications. | Freshness is dataset-specific and every value carries as-of/publication metadata. |
-| RV notation alternates between summed realized variance and annualized mean squared returns without fixing sampling/session constants. | The analytics spec defines separate variance and annualized-volatility outputs with units. |
-| CVD/OFI is proposed without committing to trade direction or book fields. | Compute only when the approved data supports a named method; otherwise omit. |
-| Breadth is called core but is not meaningful for non-index assets. | It belongs to the later S&P context slice, not the generic core. |
-| The MVP is described as both four screens and a single-monitor layout. | One workspace with synchronized panels and a provenance drawer. |
-| Setup-score weights, labels, risk caps, anchors, profile bins, trend horizons, and regime thresholds are unspecified. | Treat as versioned configuration requiring validation and human approval. |
-| The report mixes SPX, SPY, ES and a continuous futures series without a canonical mapping/roll policy. | ES is the primary instrument; mappings and roll adjustments are explicit data-model entities. |
-| Several citations appear as unresolved internal citation tokens, and visible text may have encoding artifacts in some readers. | Do not treat unsupported statements or prices as procurement facts; verify primary sources before implementation. |
+| NQ was the provisional primary target. | Bybit TradFi NAS100 cash CFD is primary; NQ is analytical proxy. |
+| “NAS” instrument was unresolved. | Server/symbol/type/canonical ID are now specified; empirical metadata still requires the spike. |
+| A free public API/CSV would be the primary live source. | The authenticated Bybit MT5 terminal is Tier 1 and exact price reference. |
+| Bar-only Nasdaq MVP excluded all live broker data. | MT5 provides a feasibility path for broker ticks/bid/ask; capabilities must be measured. |
+| Free-only architecture had no licensed tier. | Tier 3 exists as a future gated capability, not a current dependency. |
+| One source determined all analytics. | Native execution/reference and multiple analytical proxies now have separate roles and mappings. |
 
-## 13. Requirements unsuitable for an MVP or dependent on commercial data
+## 13. Baseline acceptance
 
-The following are intentionally deferred because they are too broad, costly, or weakly identifiable:
-
-- full OPRA processing, full-depth CME MDP, TotalView/NOII, and direct exchange feeds;
-- reliable historical NBBO, complex-order flags, open/close/participant classification, and inventory reconstruction;
-- fitted no-arbitrage multi-expiry surfaces and intraday higher-order Greeks;
-- options flow inference and any “dealer” label based only on public OI;
-- all-market coverage for NDX/NQ, OTC FX proxies, gold, and silver;
-- execution-cost/fill models, portfolio VaR/ES, automated strategy signals, and external alerts.
-
-These capabilities require commercial feeds or agreements from CME, OPRA, Cboe/OCC, an index provider, or normalized vendors. Procurement must confirm historical rights, display rights, derived-data rights, professional/non-professional status, user/device fees, storage, cloud use, and redistribution before implementation.
-
-## 14. Acceptance of this baseline
-
-This document becomes the product baseline when the approvals listed in `docs/DECISIONS.md` are recorded. Changes to scope, market, execution boundary, or data rights require a decision record and corresponding roadmap/test updates.
+This baseline authorizes planning and makes the Bybit MT5 feasibility/calibration spike the exact next implementation phase. It does not authorize trade functions or paid data integration.

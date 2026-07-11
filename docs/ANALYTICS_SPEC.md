@@ -1,7 +1,7 @@
 # Analytics Specification
 
 Status: proposed normative definitions  
-Initial instrument: dated ES futures contract; continuous series only under an approved roll policy
+Primary instrument: `BYBIT_TRADFI_NAS100_CFD`; NQ/MNQ, NDX, QQQ, options and constituents are distinct analytical references
 
 ## 1. General contract
 
@@ -28,21 +28,33 @@ $$
 r_t = \log(P_t/P_{t-1}).
 $$
 
-Do not bridge scheduled session breaks, contract rolls, or missing intervals unless the analytic explicitly models that return. Regular trading hours (RTH), extended trading hours (ETH), and overnight components are calculated separately before any declared aggregation.
+Do not bridge scheduled session breaks, broker/exchange maintenance, contract rolls, or missing intervals unless the analytic explicitly models that return. Asia, London, New York pre-market, New York regular cash, New York post-market and maintenance/closed intervals are explicit.
 
-Defaults requiring approval during Phase 0:
+Defaults requiring approval after the MT5 feasibility spike:
 
 | Convention | Proposed baseline |
 |---|---|
-| Intraday sampling | 5-minute close-to-close for RV baseline; 1-minute bars retained |
+| Intraday sampling | Determined from measured MT5 tick/bar history; 5-minute RV is the initial candidate, not an assumption |
 | Annualization | 252 trading days for daily variance; actual configured intervals/session for intraday |
 | Timezone/display | Exchange timezone plus UTC API timestamps |
-| Price input | Dated ES contract; no silent continuous-series substitution |
+| Price input | Exact instrument and field. Bybit live analytics declare `bid`, `ask`, or `mid`; historical MT5 candles default to `bid_based_unverified` |
 | Missing bar | Mark incomplete; do not synthesize a zero return |
 | Robust normalization | Rolling median and MAD by instrument/session/time bucket |
 | Numeric precision | float64 calculation; fixed decimal canonical prices; analytic-specific tolerances |
 
 ## 3. Price and trend
+
+### 3.0 Bybit native price fields
+
+For a valid live Bybit tick:
+
+$$
+mid_t=\frac{bid_t+ask_t}{2},
+\qquad spread^{points}_t=ask_t-bid_t,
+\qquad spread^{bps}_t=10^4\frac{ask_t-bid_t}{mid_t}.
+$$
+
+Bid and ask are observed broker-native values. Mid is derived and not directly tradable. Every return/trend/session-level output names its price field. Historical MT5 candles remain bid-based unless the feasibility report validates another semantic.
 
 ### 3.1 Horizon return
 
@@ -50,11 +62,11 @@ $$
 R_{t,h}=\log(P_t/P_{t-h}).
 $$
 
-Output: decimal log return, horizon, price field, and completeness. MVP proposed horizons are session-to-date, 30 minutes, 2 hours, 1 trading day, and 20 trading days. Horizon availability depends on the approved roll policy.
+Output: decimal log return, horizon, price field, instrument, session and completeness. Candidate horizons are session-to-date, 30 minutes, 2 hours, 1 day and 20 days, enabled only when measured history supports them. Bybit returns and NQ/NDX/QQQ returns are separate series.
 
 ### 3.2 Trend state
 
-The MVP must start with an explainable, non-optimized definition. Proposed component set:
+The MVP must start with an explainable, non-optimized definition. Proposed component set, emitted only when their required horizon/session fields are available:
 
 - sign of `R_{t,h}` for approved horizons;
 - exponentially weighted mean return divided by an exponentially weighted volatility estimate;
@@ -73,13 +85,13 @@ Tests:
 
 ### 4.1 Trade-based VWAP
 
-For eligible trades `i` since anchor `a`:
+For eligible centralized trades `i` since anchor `a`:
 
 $$
 VWAP_{a,t}=\frac{\sum_{i=a}^{t}p_i q_i}{\sum_{i=a}^{t}q_i}.
 $$
 
-If only bars exist, the bar approximation must be named `bar_vwap_proxy`, use a declared representative price (proposed typical price `(H+L+C)/3`), and never be labeled exact trade VWAP.
+If only Bybit MT5 bars or broker ticks with broker tick volume exist, the approximation must be named `bybit_bar_vwap_proxy` or `bybit_tick_volume_vwap_proxy`, use declared price/volume semantics, and never be labeled centralized or exact NQ trade VWAP.
 
 Anchors in the prototype: session open and user-selected replay timestamp. Future named anchors need an event source and cannot be backdated using future knowledge.
 
@@ -93,7 +105,7 @@ Invariants: VWAP lies within eligible min/max trade price and is unchanged by sp
 
 ### 4.2 Volume profile
 
-The profile allocates eligible volume to deterministic price bins of width `b`, preferably an integer number of ticks. Trade data assigns volume to the trade-price bin. A bar-only approximation must name and version its allocation rule.
+The profile allocates eligible volume to deterministic price bins of width `b`, preferably an integer number of source ticks. Centralized trade data assigns exchange volume to trade-price bins. A Bybit bar/tick-volume approximation must name/version its allocation and retain `broker_tick_volume` semantics.
 
 - Point of control (POC): bin with maximum volume; ties use a deterministic rule (proposed closest to session VWAP, then lower price).
 - Value area: expand from POC by the adjacent higher-volume side until at least parameter `a` of total volume is included (proposed `a=0.70`). Exact tie behavior is versioned.
@@ -186,9 +198,11 @@ plus MSE on log variance and calibration by volatility regime. `y` and `hat y` m
 
 Tests cover design-matrix construction, lag boundaries, coefficient recovery on synthetic data, positive inverse-transform output, serializable model artifacts, and strict training cutoff.
 
-## 7. Risk multiplier
+## 7. Risk and informational position calculations
 
-The MVP risk output is a volatility target multiplier, not position advice:
+### 7.1 Volatility multiplier
+
+The risk output is a volatility target multiplier, not an order or recommendation:
 
 $$
 m_t^{raw}=\frac{\sigma_{target}}{\max(\hat\sigma_t,\sigma_{floor})},
@@ -205,13 +219,28 @@ Where:
 - `l_t` is a separately explained liquidity factor in `[0,1]` when validated, otherwise `1`;
 - target, floor, cap, and factors are approved versioned configuration.
 
-Outputs expose raw multiplier, cap/floor effects, quality/liquidity factors, final multiplier, units, and reasons. The product must not convert it into contracts without account equity, stop distance, and mandate-specific rules; portfolio sizing is out of MVP scope.
+Outputs expose raw multiplier, cap/floor effects, quality/liquidity factors, final multiplier, units, and reasons. Conversion into lots is a separate informational calculation and requires explicit risk budget, entry/stop, discovered Bybit metadata and valid currency conversion; it never creates an order.
 
 Tests: monotone non-increasing in forecast volatility, bounds, zero/unavailable on blocking quality, and component-to-final reconciliation.
 
-## 8. Flow and liquidity
+### 7.2 Bybit entry, stop and position calculations
 
-These analytics are conditional on qualifying trades/quotes.
+Let `E` be a hypothetical or explicitly enabled read-only position entry, `S_L` the stop price, `d=|E-S_L|` the point distance, and `v_{point,lot}` the discovered monetary value per point per lot under the exact Bybit calculation mode:
+
+$$
+RiskPerLot=d\,v_{point,lot},
+\qquad RawLots=\frac{RiskBudget}{RiskPerLot}.
+$$
+
+Round lots down to the discovered `volume_step` and enforce discovered minimum/maximum volume. If tick value, contract size, profit currency conversion or calculation mode is unavailable/ambiguous, monetary position output is unavailable. Never guess a default CFD contract size. Output includes all metadata inputs, price field, currency conversion/as-of time, raw/rounded lots and quality. The calculation never creates an order.
+
+## 8. Flow, liquidity and broker quote pressure
+
+Centralized CVD/OFI/depth analytics are conditional on qualifying CME trades/books and are Tier 3. Tier 1 Bybit analytics are restricted to bid/ask, spread, update cadence, broker tick volume and clearly named quote-pressure proxies.
+
+### 8.0 Bybit quote-pressure proxy
+
+A proxy may summarize recent bid/ask direction, spread change and update arrival rates. It must be named `bybit_quote_pressure_proxy`, publish its exact event rules and coverage, and never use the labels CVD, OFI, centralized volume, aggressor flow or market-wide liquidity.
 
 ### 8.1 Trade-signed CVD
 
@@ -219,7 +248,7 @@ $$
 CVD_t=\sum_{i\le t}s_iq_i, \quad s_i\in\{-1,0,+1\}.
 $$
 
-The classifier method and version are mandatory. Provider aggressor side is preferred. Quote-test or tick-rule inference reports an unknown fraction and quality. Unknown (`0`) volume is excluded from signed total but included in denominator diagnostics.
+The classifier method and version are mandatory. Exchange/provider aggressor side is preferred. Quote-test or tick-rule inference reports an unknown fraction and quality. Unknown (`0`) volume is excluded from signed total but included in denominator diagnostics. Bybit broker ticks do not satisfy this input contract.
 
 Outputs: signed cumulative volume, buy/sell/unknown volume, classification coverage, reset anchor, source venue.
 
@@ -250,7 +279,49 @@ Crossed/locked/stale quotes follow quality policy. Outputs state venue and sampl
 
 Tests cover bounds (`OBI` in `[-1,1]`, microprice within valid spread), symmetric book behavior, zero sizes, quote ordering, classifier fixtures, and venue isolation.
 
-## 9. Breadth (production Phase 6)
+## 9. Cross-instrument level mapping
+
+### 9.1 Robust rolling point basis
+
+For synchronized Bybit/reference mid observations:
+
+$$
+b_i=P^{Bybit}_{i,mid}-P^{ref}_{i,mid}.
+$$
+
+For configured lookback window $W_t$:
+
+$$
+\hat b_t=\operatorname{median}\{b_i:i\in W_t\},
+\qquad L^{mapped}_t=L^{ref}_t+\hat b_t.
+$$
+
+Median is the baseline; another robust estimator requires a new version. Publish matched sample count, synchronization tolerance, latest match, lookback, basis, MAD/dispersion, age, confidence and quality.
+
+Invalidate when any applies:
+
+- either input is stale or session-incompatible;
+- matched samples are below the minimum;
+- basis dispersion/dislocation exceeds threshold;
+- NQ/MNQ is in a configured rollover window;
+- source/target identity or price field changes;
+- maintenance or feed gaps make synchronization unreliable.
+
+### 9.2 QQQ mapping
+
+QQQ-to-Bybit uses a named model such as normalized percentage-return anchoring, affine scaling, or rolling regression:
+
+$$
+P^{Bybit}_t=\alpha_t+\beta_tP^{QQQ}_t+\epsilon_t.
+$$
+
+Parameters are fit only on point-in-time synchronized training data and must pass stability/out-of-sample checks. Raw QQQ point offsets are prohibited.
+
+### 9.3 Mapping output
+
+Every mapped analytic retains source/target instrument, source/native level and time, target observation used, method/version/parameters, coefficient/basis, mapped level, mapping time/age, sample/window, confidence, quality and invalidation reason. Native and mapped values are never stored in the same semantic field.
+
+## 10. Breadth (Tier 2 delayed or Tier 3 live)
 
 For effective point-in-time constituent set `C_t`:
 
@@ -262,7 +333,9 @@ Equal weight (`w_i=1`) is the default; cap-weighted is a separate series. Output
 
 Advance/decline and up-volume measures require explicit reference close, corporate-action adjustment, halt/missing policy, and effective membership. Tests include historical membership, split-adjusted examples, coverage thresholds, and no survivorship leakage.
 
-## 10. Options analytics (production Phase 7)
+Breadth is calculated only during applicable equity sessions. Outside them the state is `closed` or `unavailable`, not a carried-forward live value.
+
+## 11. Options analytics (Tier 3 future)
 
 ### 10.1 Quote eligibility
 
@@ -270,9 +343,9 @@ Reject or flag crossed, stale, impossible, zero/negative, extremely wide, and no
 
 ### 10.2 Pricing models
 
-- SPX European cash-settled options: Black-Scholes-Merton or forward/discount-factor equivalent.
+- European cash-settled index options: Black-Scholes-Merton or forward/discount-factor equivalent.
 - Futures options in future markets: Black-76.
-- American ETFs such as SPY/QQQ require an early-exercise-aware model and dividend/borrow inputs and are out of the first options slice.
+- American ETFs such as QQQ require an early-exercise-aware model and dividend/borrow inputs and are outside the current roadmap.
 
 Forward log-moneyness:
 
@@ -280,7 +353,7 @@ $$
 k=\log(K/F_T), \qquad w(k,T)=\sigma^2(k,T)T.
 $$
 
-The first production options slice uses liquid quote interpolation for basic ATM/term/skew diagnostics. It must not claim a globally arbitrage-free surface. An arbitrage-controlled SVI/spline surface is future research work.
+Any future approved Tier 3 options research may use qualified liquid quote interpolation for basic ATM/term/skew diagnostics. It must preserve the exact NQ/MNQ, NDX or QQQ underlier and never merge their chains naively.
 
 ### 10.3 Implied volatility solver
 
@@ -307,7 +380,7 @@ Aggregate prior-published OI by strike and expiry. At minimum output OI, OI chan
 
 The research `WallScore` weights are unvalidated and therefore excluded from MVP until preregistered and tested.
 
-## 11. Research-only exposure analytics
+## 12. Research-only exposure analytics
 
 ### 11.1 Unsigned gamma concentration
 
@@ -340,7 +413,7 @@ These require a position scenario, IV/time shock, surface/model version, and hed
 
 Release gates for all exposure analytics: quality-controlled surface, explicit OI publication timing, contract/settlement tests, at least three sign scenarios, numerical bump validation of Greeks, and out-of-sample interaction studies.
 
-## 12. Regime and setup presentation
+## 13. Regime and setup presentation
 
 No opaque score ships in the MVP. The state payload includes components:
 
@@ -357,7 +430,7 @@ $$
 
 it must expose all `w_j x_j`, avoid double-counting correlated transforms, define missing-component behavior, benchmark against simpler models, and version weights. Confidence cannot be derived solely from score magnitude.
 
-## 13. Thresholds and normalization
+## 14. Thresholds and normalization
 
 Prefer empirical, point-in-time thresholds by instrument, session, and time bucket:
 
@@ -367,16 +440,19 @@ $$
 
 Define behavior for zero MAD, minimum sample size, rolling window, winsorization, and structural breaks. Percentiles are calculated on prior observations only. Threshold selection occurs in training/validation data and is frozen before the test period.
 
-## 14. Validation matrix
+## 15. Validation matrix
 
 | Family | Software validation | Statistical/product validation |
 |---|---|---|
+| Bybit bid/ask/spread | Recorded ticks, ordering, timestamp and spread invariants | Compare live capture with terminal display; measure cadence/gaps |
 | Price/VWAP/profile | Hand examples, properties, aggregation reconciliation | Usability and level-event studies only if predictive claims are made |
 | RV | Independent calculation, invariants, missing/session tests | Forecast calibration and regime stability |
 | HAR-RV | Synthetic recovery, cutoff and serialization tests | Walk-forward QLIKE/log-MSE vs naive baselines |
-| Risk multiplier | Monotonicity, caps, explanation reconciliation | Drawdown/exposure stability; no return optimization alone |
-| CVD/OBI/liquidity | Recorded sequence cases and bounds | Forward-response decay by liquidity/volatility regime |
-| Breadth | Membership/corporate-action point-in-time tests | Incremental value beyond ES price/trend |
+| Risk/position calculations | Monotonicity, caps, tick/point/lot rounding and currency cases | Owner verification against independent MT5/manual examples; never execute |
+| Mapping | Synthetic known-basis/regression recovery, stale/roll/dislocation invalidation | Out-of-sample mapping error and stability by session |
+| CVD/OBI/liquidity | Tier-3 recorded sequence cases and bounds | Forward-response decay by liquidity/volatility regime |
+| Bybit quote pressure | Recorded bid/ask update cases and proxy naming | Incremental descriptive value; never benchmark as centralized flow |
+| Breadth | Membership/corporate-action point-in-time tests | Incremental value beyond the Nasdaq reference price/trend |
 | IV/term/skew | Reference prices, solver/Greek finite differences, parity checks | Quote coverage/stability and horizon-aligned RV comparison |
 | OI/GEX | Publication timing, units, repricing/scenario tests | Scenario robustness and interaction with liquidity/price shock |
 

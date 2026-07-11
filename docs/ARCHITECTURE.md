@@ -1,111 +1,100 @@
 # Architecture
 
-Status: proposed  
-Architecture style: contract-first modular monolith  
-Initial vertical: offline/replayable ES market state
+Status: proposed
+Style: local contract-first modular monolith
+Primary instrument: `BYBIT_TRADFI_NAS100_CFD`
+Next phase: Bybit MT5 feasibility and calibration spike
 
 ## 1. Repository assessment
 
-At the time of this architecture pass, the repository contains only:
-
-- `.git/`
-- `docs/product-research.md`
-
-There was no source tree, dependency manifest, lockfile, runtime configuration, environment template, database migration, CI workflow, test suite, build script, or documented development command. There was also no pre-existing `AGENTS.md` or `TASKS.md`. The Git history contains two documentation commits and the working branch is `main` tracking `origin/main`.
-
-Consequences:
-
-- There is no legacy implementation or compatibility requirement.
-- No dependency, test, or development command can yet be claimed to work.
-- The bootstrap phase must prove fresh-clone commands and commit lockfiles before feature work.
-- The research report is input to requirements, not an executable specification.
+The repository began as documentation-only and still contains no production application, dependency manifest, runtime configuration, tests or development commands. The current change revises planning only. Phase 0 must establish the executable toolchain before the spike code is added.
 
 ## 2. Architectural drivers
 
-1. Point-in-time correctness and auditability matter more than sub-second latency in the first releases.
-2. The same calculation code must serve batch validation, historical replay, and latest-state APIs.
-3. Vendor schemas and licenses must not leak into domain calculations or UI contracts.
-4. One ES slice must be complete before another market is introduced.
-5. Data quality and provenance are part of the product, not an operations afterthought.
-6. The design must remain small enough for local development and a single deployment while preserving boundaries that can be extracted only if measured load requires it.
+1. The exact Bybit NAS100 CFD is the displayed/traded price coordinate.
+2. Related Nasdaq instruments provide evidence but are not interchangeable.
+3. Every mapped value is explicit, aged, quality-scored and reversible to its native source.
+4. MT5 access is strictly read-only; the architecture has no order command port.
+5. UTC event discipline and explicit broker/exchange/session maintenance are mandatory.
+6. Data capabilities are tiered; unavailable fields suppress analytics rather than encouraging synthetic substitutes.
+7. One local user and measured MT5/free data rates do not justify distributed infrastructure.
 
-## 3. Recommended technology stack
+## 3. Recommended stack
 
 | Layer | Choice | Rationale |
 |---|---|---|
-| Language/runtime | Python for ingestion, domain analytics, API, and research | The analytic workload is numerical and time-series oriented; one language prevents formula drift between research and service code. |
-| API | FastAPI + Pydantic | Typed HTTP/SSE contracts, OpenAPI generation, validation, and straightforward async I/O without imposing a distributed architecture. |
-| Numerical/data | NumPy, Polars, SciPy, statsmodels, PyArrow | Mature numerical primitives, efficient columnar transforms, statistical baselines, and direct Parquet interoperability. Dependencies should be added only when their first use is tested. |
-| Transaction/query store | PostgreSQL | Reliable metadata, migrations, constraints, window queries, JSON metadata, backups, and a well-understood operational path at MVP volume. Use native partitioning only after measurement. |
-| Immutable/research storage | Parquet files queried with DuckDB | Cheap, portable, replayable columnar history and direct research queries without a second server. |
-| Frontend | React + TypeScript + Vite | A typed, testable client with enough control for synchronized analytical panels and a long production runway. |
-| Visualization | Apache ECharts | One permissively licensed analytical chart library can cover candlesticks, heatmaps, lines, scatter, and custom overlays. This avoids a commercial chart dependency in the baseline. |
-| Tests | pytest, Hypothesis, mypy/pyright, Ruff; Vitest, Testing Library, Playwright | Unit/property/numerical/contract coverage in Python and component/accessibility/end-to-end coverage in the browser. Select one Python type checker during bootstrap. |
-| Packaging | `pyproject.toml` with a committed lockfile; `package.json` with a committed lockfile | Reproducible development and CI. The specific Python package manager and JS package manager require human approval. |
-| Local services | Docker Compose for PostgreSQL only; native backend/frontend processes | Reproducible infrastructure without requiring all development or tests to run in containers. |
-| CI | GitHub Actions | Natural fit for the hosted repository; exact workflow is a bootstrap deliverable. |
+| Runtime | Python on Windows | Official MT5 terminal integration and numerical/time-series ecosystem. |
+| MT5 integration | Official MetaTrader 5 Python terminal package | Connects to the locally running authenticated terminal and exposes symbol/tick/bar/depth reads. Adapter wraps reads only. |
+| API/contracts | FastAPI + Pydantic | Typed local contracts, validation, OpenAPI and SSE support. |
+| Numerical/data | NumPy, Polars, SciPy, statsmodels, PyArrow | Vectorized analytics, robust statistics and Parquet interoperability. Add only on first tested use. |
+| Application state | SQLite | Transactional zero-service store for one local user. |
+| Tick/history store | Partitioned Parquet queried by DuckDB | Append/replay/research path without a server database. Partitioning follows measured tick rate. |
+| Frontend | React + TypeScript + Vite + Apache ECharts | Typed synchronized analytical UI without a commercial chart dependency. |
+| Tests | pytest, Hypothesis, type/lint tools; Vitest, Testing Library, Playwright | Formula, adapter, replay, safety and UI coverage. |
 
-Do not pin versions in architecture prose. Lockfiles and automated dependency updates are the executable version policy.
+No Kafka, ClickHouse, Kubernetes, microservices, direct CME feed or paid market-data service is required for the spike or MVP.
 
-### Why this stack is preferable to alternatives in the research
-
-- **Plotly Dash:** excellent for a disposable quant prototype, but it couples UI state and Python callbacks and is less suitable for a dense, synchronized, independently tested professional client. FastAPI plus React costs slightly more initially and avoids a later shell rewrite.
-- **TradingView Advanced Charts:** strong chart ergonomics, but the library is access-controlled and non-redistributable in public repositories; its documented usage constraints can conflict with private or paid environments. It is not a safe baseline dependency.
-- **Lightweight Charts:** capable and open source, but requires TradingView attribution. It remains an optional replacement for the price panel if ECharts candlestick ergonomics prove inadequate.
-- **Highcharts:** polished, but commercial use generally introduces a license/procurement dependency.
-- **D3:** maximal flexibility with maximal custom engineering. Use it only for a visualization ECharts cannot express.
-- **Kafka + ClickHouse:** justified by sustained event throughput, retention, fan-out, and query measurements, not by a long-term architecture diagram. PostgreSQL plus Parquet covers the initial workload with fewer failure modes.
-- **QuestDB/Timescale-style specialization:** potentially useful after real query/ingest profiling, but unnecessary before native PostgreSQL behavior is measured.
-- **Microservices/Kubernetes:** add deployment, tracing, network, and consistency cost before the system has independent scaling domains or a large operating team.
-
-Official licensing checks used for this recommendation include the [TradingView Advanced Charts access guidance](https://www.tradingview.com/charting-library-docs/latest/getting_started/quick-start/) and [Lightweight Charts attribution guidance](https://tradingview.github.io/lightweight-charts/docs/next). Legal/procurement approval is still required.
-
-## 4. System context and boundaries
+## 4. System context
 
 ```mermaid
 flowchart LR
-    S["Approved data source or frozen fixture"] --> A["Provider adapter"]
-    A --> N["Normalizer and quality gates"]
-    N --> R["Immutable raw/curated Parquet"]
-    N --> P["PostgreSQL curated/query data"]
-    R --> E["Domain analytics engine"]
-    P --> E
-    E --> P
-    P --> API["Versioned read API and replay control"]
+    MT5["Bybit MT5 terminal\nTier 1 native"] --> BA["Read-only Bybit adapter"]
+    PUB["Public/delayed references\nTier 2"] --> RA["Reference adapters"]
+    LIC["Licensed real-time sources\nTier 3 future"] -. disabled .-> LA["Licensed adapters"]
+    BA --> N["Normalizer + capability/quality gates"]
+    RA --> N
+    LA --> N
+    N --> RAW["Immutable Parquet + manifests"]
+    N --> DB["SQLite local state"]
+    RAW --> AE["Native analytics engines"]
+    DB --> AE
+    AE --> MAP["Cross-instrument mapping engine"]
+    MAP --> API["Versioned local API/SSE"]
+    AE --> API
     API --> UI["React/ECharts dashboard"]
-    E --> V["Validation/report runner"]
-    Q["Calendar, instrument and model configuration"] --> N
-    Q --> E
+    RAW --> VAL["Replay + validation"]
 ```
 
-The application does not place orders. External data sources are untrusted at the boundary. The UI does not receive vendor credentials or unrestricted raw licensed data.
+The Bybit adapter is authoritative only for the Bybit instrument. Futures/ETF/options/breadth engines consume their own native data, then the mapping engine converts selected levels into Bybit coordinates.
 
-## 5. Modular monolith
+## 5. Instrument and engine boundaries
 
-The monorepo should contain separable modules but initially deploy only a few processes:
+| Instrument/domain | Native analytics | Mapping/output rule |
+|---|---|---|
+| `BYBIT_TRADFI_NAS100_CFD` | Bid/ask/spread, broker bars/ticks, RV/trend, session levels, quote-pressure proxies, broker health and informational trade calculations. | No mapping needed; always native. |
+| `CME_NQ_FRONT` | Futures price, centralized volume/VWAP/CVD/OFI/depth/liquidity/overnight structure when supported. | Robust rolling point basis to Bybit. Invalidate around roll/dislocation. |
+| `CME_MNQ_FRONT` | Micro-futures reference with its own liquidity/volume. | Normalize units and estimate separately; do not merge raw flow with NQ. |
+| `NDX` | Cash-index levels and NDX options coordinate. | Robust synchronized point basis where quality permits. |
+| `QQQ` | ETF cash-session price/volume and options coordinate. | Percentage-return, scale or rolling-regression mapping; raw point offset prohibited. |
+| Options | IV/skew/OI/exposure on each exact underlier. | First map native option-derived underlying level; retain model/source uncertainty. |
+| Constituents | Breadth/weighted contribution in valid equity sessions. | Context signal, not a point-offset level. Closed outside applicable session. |
 
-1. `ingest` command/worker: fetch or read data, write immutable raw batches, normalize, and persist watermarks/quality issues.
-2. `analytics` command/worker: calculate deterministic outputs from bounded as-of inputs.
-3. `api` process: serve read/query endpoints, latest state, and replay control. It does not calculate vendor-specific analytics in request handlers.
-4. `web` static client: fetch versioned contracts and render panels.
-5. `validate` command: run walk-forward evaluation and produce reports.
+## 6. Modular monolith
 
-They share a repository and schema but communicate through explicit domain/application interfaces. A process boundary is not automatically a service boundary.
+Initial runtime components:
 
-### Module dependency rule
+1. `mt5-spike`/Bybit adapter process or command for discovery and read-only capture.
+2. Source/reference adapters for later Tier 2/3 inputs.
+3. Normalization and capability registry.
+4. Native analytics package by instrument/domain.
+5. Mapping engine.
+6. Local API/SSE process.
+7. Static web client.
+8. Replay/validation command.
+
+Dependency direction:
 
 ```text
 web -> API contracts
-api -> application -> domain
-workers -> application -> domain
-adapters -> application ports + provider SDKs
-infrastructure -> application ports + database/files
-domain -> Python standard library + approved numerical primitives only
+api -> application -> domain/analytics/mapping
+commands/workers -> application -> ports
+source adapters + persistence -> application ports
+domain/analytics/mapping -> standard/numerical primitives only
 ```
 
-`domain` must not import FastAPI, SQLAlchemy, a provider SDK, React concepts, or environment-variable readers. Provider payloads must not be returned from APIs.
+Domain, analytics and mapping packages do not import MetaTrader5, FastAPI, SQLite/ORM, environment readers or React concepts.
 
-## 6. Proposed repository structure
+## 7. Proposed repository structure
 
 ```text
 Trading-Dashboard/
@@ -114,165 +103,157 @@ Trading-Dashboard/
 |-- README.md
 |-- pyproject.toml
 |-- <python-lockfile>
-|-- package.json                 # optional root orchestration only
-|-- compose.yaml
+|-- package.json
 |-- .env.example
 |-- .github/workflows/
 |-- config/
-|   |-- instruments/
-|   |-- calendars/
+|   |-- instruments/bybit_tradfi_nas100_cfd.yaml
+|   |-- instruments/cme_nq_front.yaml
+|   |-- sessions/
+|   |-- mappings/
 |   `-- analytics/
 |-- apps/
 |   |-- api/
-|   |   `-- src/trading_dashboard_api/
 |   |-- worker/
-|   |   `-- src/trading_dashboard_worker/
 |   `-- web/
-|       |-- src/
-|       `-- tests/
 |-- packages/
-|   |-- domain/src/trading_dashboard_domain/
-|   |-- application/src/trading_dashboard_application/
-|   |-- data_adapters/src/trading_dashboard_adapters/
-|   `-- analytics/src/trading_dashboard_analytics/
+|   |-- domain/
+|   |-- application/
+|   |-- analytics/
+|   |-- mapping/
+|   |-- data_adapters/
+|   `-- persistence/
+|-- schemas/
 |-- migrations/
-|-- schemas/                     # versioned external/API data contracts
 |-- tests/
 |   |-- unit/
 |   |-- property/
 |   |-- contract/
 |   |-- integration/
 |   |-- replay/
-|   `-- fixtures/                # synthetic or redistributable only
-|-- notebooks/                   # exploration; never production definitions
-|-- scripts/                     # thin wrappers, no business logic
+|   |-- safety/
+|   `-- fixtures/
+|-- data/                       # gitignored local data root
+|   |-- raw/mt5_ticks/
+|   `-- manifests/
 `-- docs/
     |-- adr/
-    `-- validation/
+    |-- validation/
+    `-- BYBIT_MT5_FEASIBILITY.md
 ```
 
-This is a target structure, not authorization to create empty scaffolding before Phase 0.
+## 8. Bybit MT5 adapter
 
-## 7. Core components
+### Allowed interface
 
-| Component | Responsibility | Must not do |
-|---|---|---|
-| Instrument/calendar registry | Canonical identifiers, contract metadata, sessions, roll rules, time zones | Guess missing conventions from a ticker string |
-| Provider adapter | Authenticate, fetch/stream, translate transport failures, retain source metadata | Embed analytic formulas |
-| Normalizer | Validate schema/units, deduplicate, order, classify quality, emit canonical records | Invent missing ticks or silently repair prices |
-| Storage gateway | Atomic/idempotent batches, queries by event/as-of time, lineage and watermarks | Hide corrections or overwrite raw history |
-| Analytics engine | Pure/bounded calculations with explicit configuration and quality results | Fetch from vendors or use wall-clock time implicitly |
-| Model registry | Model/config versions, training windows, metrics, release status | Promote models automatically based only on one metric |
-| Replay coordinator | Virtual clock, ordered records, checkpoints, deterministic emissions | Read records after replay time |
-| API | Authorization, query/application orchestration, contract serialization, caching headers | Contain vendor parsing or mathematical definitions |
-| Web client | State visualization, synchronized time selection, provenance and quality | Recalculate canonical financial analytics in JavaScript |
+- initialize/connect/shutdown terminal session;
+- terminal/account identity reads needed to verify server/account mode;
+- symbol discovery and `symbol_info`;
+- current/historical tick reads;
+- OHLC bar reads;
+- bid/ask/spread;
+- market-depth subscribe/read/release only when exposed;
+- optional read-only positions/account reads behind explicit enablement.
 
-## 8. Time, identity, and correction architecture
+### Forbidden interface
 
-Every record distinguishes:
+There is no application command or adapter method for:
 
-- `ts_event`: when the exchange/source says the event occurred;
-- `ts_received`: when available, when the vendor/client received it;
-- `ts_ingested`: when this system persisted it;
-- `as_of`: latest permissible information used for a derived output;
-- `published_at`: publication time for lagged reference data such as OI;
-- `trading_date`: session label under the instrument calendar, not UTC date.
+- `order_send`;
+- order creation;
+- order modification;
+- order cancellation;
+- automated execution.
 
-Canonical instrument IDs are immutable. Aliases map dated provider symbols to those IDs. Continuous futures are derived series with named roll and adjustment policies; they are never confused with executable contracts.
+The spike must fail closed when the terminal is not connected to the expected `Bybit-Live-6` server or the symbol cannot be uniquely resolved.
 
-Raw records are append-only. Corrections create a new revision/tombstone relationship. Curated queries can select the latest known revision as of a requested observation time.
+### Tick archive
 
-## 9. API and update model
+Each accepted tick records canonical instrument, MT5 raw symbol, UTC event time, local observation/ingestion time, bid, ask, last if present, broker volume fields, flags and capture run. Append through atomic temporary-file/final-manifest semantics. Determine daily versus hourly partitions from measured tick rate and target file size; do not assume hourly partitioning before measurement.
 
-Use REST for bounded resources and historical series. Use Server-Sent Events for latest-state/replay updates unless bidirectional requirements justify WebSockets. Replay control uses ordinary authenticated commands; replay data still streams through the same state contract.
+Historical MT5 candles are classified `bid_based_unverified` until calibration proves otherwise. Live bid/ask must be archived because historical asks may not be recoverable.
 
-Initial API resources:
+## 9. Cross-instrument mapping architecture
 
-- `/v1/instruments` and `/v1/sessions`
-- `/v1/series/bars`
-- `/v1/analytics/series`
+For similar index-point instruments:
+
+$$
+b_i = P^{Bybit}_{i,mid} - P^{reference}_{i,mid}
+$$
+
+$$
+\widehat b_t = robust\_estimate(\{b_i\}_{i\in W_t})
+$$
+
+$$
+L^{Bybit,mapped}_t = L^{reference}_t + \widehat b_t.
+$$
+
+The engine requires synchronized matched samples, configurable window/minimum count, robust estimator, latest matched time, mapping age, dispersion and quality. It invalidates for stale input, insufficient matches, configured dislocation, session incompatibility and NQ/MNQ roll windows.
+
+QQQ mappings implement named percentage, affine scaling or rolling regression models with out-of-sample validation. A QQQ raw-point offset is rejected by schema validation.
+
+Mapping output is immutable/auditable and includes source/target IDs, native source level/time, method/version/parameters, coefficient/basis, mapped level/time, window/sample count, mapping age, confidence, quality and invalidation reason.
+
+## 10. Time and sessions
+
+- Store event, observation and ingestion timestamps as timezone-aware UTC.
+- Preserve raw MT5 timestamps and calibrated server-offset evidence.
+- Render `America/Toronto`, `America/New_York`, UTC and Bybit server time.
+- Version session states: Asia, London, New York pre-market, New York regular cash, New York post-market, broker maintenance, exchange maintenance and closed.
+- A scheduled maintenance interval changes health to `maintenance`, not `failed`.
+- Constituent breadth is `closed` or `unavailable` outside valid equity sessions and never carried forward as live.
+
+## 11. Data capability registry
+
+Every dataset/analytic declares required fields and minimum tier. Runtime capability resolution produces `available`, `degraded`, `delayed`, `maintenance`, `closed`, `stale`, `disabled` or `unavailable`.
+
+- Tier 1 broker tick volume cannot satisfy a centralized-volume requirement.
+- Tier 2 delayed NQ cannot satisfy live CVD/OFI/depth.
+- Tier 3 UI panels remain disabled until a configured approved source passes health and contract tests.
+
+## 12. Storage
+
+- SQLite: instruments, aliases, relationships, sessions, capabilities, capture/ingestion runs, watermarks, mapping/model definitions, recent state, settings and quality issues.
+- Parquet: immutable ticks, bars, curated series, mappings and validation datasets.
+- DuckDB: batch queries/replay/research over Parquet.
+- No account number, API secret or unredacted sensitive account payload enters Git, fixtures, logs or browser state.
+
+## 13. API/UI contracts
+
+Initial resources:
+
+- `/v1/instruments` and `/v1/instrument-relationships`
+- `/v1/sessions`
+- `/v1/series/{instrument}`
+- `/v1/mappings`
 - `/v1/state/latest`
+- `/v1/capabilities`
 - `/v1/quality/issues`
-- `/v1/replays` and `/v1/replays/{id}/events`
-- `/health/live`, `/health/ready`, and `/health/data`
+- `/v1/replays`
+- `/health/live`, `/health/ready`, `/health/data`
 
-Payloads include schema version, units, source class, event interval, as-of time, freshness status, quality status, and analytic version. Pagination and maximum windows are mandatory for time-series endpoints.
+All values include `value_class` (`native`, `mapped`, `inferred`, `scenario`), source/target, tier, units, as-of, age/freshness, quality and version.
 
-## 10. Storage design
+## 14. Testing and validation
 
-- PostgreSQL stores instrument/calendar metadata, ingestion runs, curated recent query data, analytic snapshots, model runs, quality issues, and user/application state.
-- Parquet stores immutable source batches, curated historical series, and validation datasets, partitioned by dataset/instrument/trading date after measuring file sizes.
-- DuckDB is an embedded query engine used by batch/research tools over Parquet; it is not a network production dependency.
-- Large licensed payloads are not committed to Git, embedded in browser assets, or copied into test fixtures.
+- Static/architecture test that forbidden MT5 trade functions are not referenced.
+- Fake/recorded MT5 adapter contract tests without terminal state changes.
+- Live feasibility checks run manually against the authenticated terminal and only read state.
+- Symbol/server identity and fail-closed tests.
+- Tick ordering/deduplication/archive/reconnect/backfill tests.
+- Timestamp/server-offset/DST/session/maintenance tests.
+- Bid/ask/bar/volume/depth capability tests.
+- Mapping property/synthetic tests, rollover/dislocation/stale invalidation and QQQ method rejection.
+- Replay determinism and no-look-ahead.
+- UI native/reference/mapped and tier/session state tests.
 
-Do not dual-write ad hoc from domain code. The application layer owns a unit of work and emits an ingestion/model run record that makes partial failure visible.
+## 15. Deployment and evolution
 
-## 11. Quality, testing, and validation architecture
+Prototype/MVP runs on the Windows workstation with the MT5 terminal already authenticated, local Python processes, SQLite and Parquet. It binds to localhost and works in replay when MT5 is closed.
 
-Test layers:
+Replace SQLite, introduce a message bus, specialized store, direct feed or distributed deployment only after representative measured evidence and an ADR. A Tier 3 source is a product/data approval, not an automatic infrastructure trigger.
 
-- Pure unit tests for formulas and calendar/roll behavior.
-- Property tests for invariants, units, monotonicity, bounds, and degenerate data.
-- Golden numerical tests against hand-worked examples or an independent implementation.
-- Provider contract tests from redacted/licensed recordings, kept outside the public repository if required.
-- Database integration tests for idempotency, revisions, as-of queries, and migrations.
-- Replay tests proving deterministic output and absence of look-ahead.
-- Frontend component/accessibility tests and Playwright workflows.
-- Load tests using synthetic data at approved target rates.
-- Walk-forward model validation separate from software correctness.
+## 16. Development commands
 
-No notebook output can become a production analytic until its formula, units, quality behavior, and tests exist in the analytics package.
-
-## 12. Security and data governance
-
-- Keep secrets in environment/secret-store integrations and out of Git, logs, fixtures, URLs, and browser payloads.
-- Use least-privilege, read-only market-data credentials where possible.
-- Authenticate production access and enforce source entitlements at export/API boundaries.
-- Record who/what released an analytic/model configuration.
-- Pin and audit dependencies; create an SBOM for production artifacts.
-- Redact vendor credentials and restricted sample data from issue reports and CI artifacts.
-- Apply provider-required attribution and notices in the product and distribution package.
-
-## 13. Deployment path
-
-### Prototype
-
-Local Python processes and Vite dev server; fixture/Parquet data; PostgreSQL optional until the persistence slice. No cloud dependency.
-
-### MVP pilot
-
-One host or small managed environment with API/worker/web and managed PostgreSQL/object storage. Reverse proxy/TLS, authentication, backups, and basic metrics. A single failure domain is acceptable for a controlled pilot if documented.
-
-### Production
-
-Container images, separate API and worker scaling on a simple container platform, managed PostgreSQL, object storage, secret manager, dashboards/alerts, restore drills, and blue/green or rolling deployments. Kubernetes is not assumed.
-
-## 14. Evidence-based evolution triggers
-
-| Candidate change | Trigger; all relevant evidence must exist |
-|---|---|
-| Add Redis/cache | Database/cache profiling shows repeated hot reads cannot meet approved latency, or coordination semantics are required. |
-| Add a time-series extension/store | Native PostgreSQL partitions/indexes fail measured retention/query/ingest objectives after tuning. |
-| Add Kafka/event bus | Durable replay/fan-out is required by multiple independently deployed consumers and database/outbox throughput is insufficient. |
-| Add ClickHouse | Retained event volume and concurrent analytical scans exceed approved PostgreSQL/Parquet objectives with a representative benchmark. |
-| Split a microservice | A module has an independent ownership/release/scaling or isolation need that outweighs distributed-system cost. |
-| Use Kubernetes | Multiple services/teams and availability/scaling requirements justify a cluster control plane. |
-| Implement direct feeds | Normalized vendor latency/fidelity is measured as the limiting factor and exchange licensing plus specialist operations are funded. |
-
-Architecture changes require a decision record with baseline measurements, alternatives, migration/rollback plan, and operating owner.
-
-## 15. Development commands
-
-No development commands currently exist. Phase 0 must establish and verify a small stable interface, proposed as:
-
-```text
-make bootstrap     # or an approved cross-platform task runner equivalent
-make lint
-make typecheck
-make test
-make test-e2e
-make dev
-make validate
-```
-
-Because the primary developer environment is Windows, a Python-based cross-platform task runner may be preferable to GNU Make. The chosen commands must be documented in `README.md` and exercised in CI; this section is a required interface, not a claim that the commands currently work.
+No commands exist yet. The foundation phase must establish and CI-test a cross-platform interface for bootstrap, lint, typecheck, tests, the MT5 feasibility command, replay, local development and validation. The live feasibility command must require an explicit flag and visibly state `READ ONLY` before connecting.

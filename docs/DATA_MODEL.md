@@ -1,7 +1,7 @@
 # Data Model
 
 Status: proposed logical model; physical DDL belongs to implementation phases  
-Initial scope: ES vertical slice, extensible to S&P breadth and SPX options
+Initial scope: Bybit TradFi NAS100 cash CFD as primary instrument with explicit Nasdaq analytical proxies
 
 ## 1. Design goals
 
@@ -11,7 +11,7 @@ Principles:
 
 - Immutable source records and explicit revisions.
 - Separate event time, receipt time, ingestion time, publication time, and trading date.
-- Immutable internal identifiers; provider symbols are aliases.
+- Immutable internal identifiers; source/broker symbols are aliases.
 - Units and currencies are schema, not tribal knowledge.
 - Continuous futures and normalized analytics are derived data, not instruments.
 - Raw, curated, and derived layers remain distinguishable.
@@ -22,17 +22,17 @@ Principles:
 | Layer | Purpose | Examples | Primary storage |
 |---|---|---|---|
 | Raw | Byte/record-faithful provider input plus receipt/provenance | response batch, stream record, source sequence, correction | Parquet/object files + ingestion manifest |
-| Curated | Canonical typed records after validation and identity mapping | ES trade, quote, one-minute bar, daily OI | PostgreSQL recent/query set; Parquet history |
-| Derived | Versioned analytics and model outputs | VWAP, RV, HAR forecast, quality-adjusted risk multiplier | PostgreSQL latest/query set; Parquet history |
+| Curated | Canonical typed records after validation and identity mapping | Nasdaq daily/intraday bar, later XAU or FX bar | SQLite recent/query set; Parquet history |
+| Derived | Versioned analytics and model outputs | VWAP, RV, HAR forecast, quality-adjusted risk multiplier | SQLite latest/query set; Parquet history |
 | Presentation | API state assembled for a user/as-of request | regime panel payload | cacheable/transient; not source of record |
 
 ## 3. Common conventions
 
 ### Identity
 
-- IDs are UUIDs or stable generated identifiers. Human/vendor symbols are never primary keys.
-- `instrument_id` identifies a dated tradable contract such as a specific ES future.
-- `product_id` identifies the economic product ES.
+- IDs are UUIDs or stable generated identifiers. Human/source symbols are never primary keys.
+- `instrument_id` identifies one exact source/traded instrument. The primary stable identifier is `BYBIT_TRADFI_NAS100_CFD`; NQ, MNQ, NDX and QQQ use different identifiers.
+- `product_id` identifies the economic market family, initially Nasdaq-100, without asserting that linked instruments have identical prices or sessions.
 - `series_id` identifies a derived continuous series and its roll/adjustment policy.
 - Option contracts have their own `instrument_id` plus option-specific fields.
 
@@ -76,6 +76,9 @@ Derived records additionally identify `analytic_definition_id`, `analytic_versio
 | `source_class` | enum | `exchange`, `vendor`, `broker`, `public`, `fixture`, `synthetic` |
 | `license_ref` | text | Link/id for approved agreement; no secrets |
 | `entitlement_scope` | structured metadata | display/export/storage restrictions |
+| `capability_tier` | enum | `tier1_broker`, `tier2_public_delayed`, `tier3_licensed_live`, `fixture`, `synthetic` |
+| `terms_checked_at` | timestamp | Free terms can change and require periodic review |
+| `quota_policy` | structured metadata | Request limits, reset cadence, and backoff policy |
 | `active_from`, `active_to` | timestamp | Contract/config lifecycle |
 
 ### `venue`
@@ -87,8 +90,8 @@ MIC/exchange identity, timezone, and source-specific codes. Venue is distinct fr
 | Field | Notes |
 |---|---|
 | `product_id`, `venue_id` | Identity |
-| `asset_class` | Initially `equity_index_future` |
-| `root_symbol` | Canonical root, e.g. ES |
+| `asset_class` | `equity_index_cfd` for the primary product; exact classes for futures/index/ETF/options references |
+| `root_symbol` | Native root, e.g. `NAS100`, `NQ`, `MNQ`, `NDX`, `QQQ` |
 | `name`, `currency` | Display/economic identity |
 | `contract_multiplier`, `tick_size`, `tick_value` | Effective-dated if needed |
 
@@ -97,7 +100,7 @@ MIC/exchange identity, timezone, and source-specific codes. Venue is distinct fr
 | Field | Notes |
 |---|---|
 | `instrument_id`, `product_id` | Identity |
-| `instrument_type` | future, option, index, equity, FX spot, derived series |
+| `instrument_type` | future, option, index, equity, broker CFD, commodity spot, FX spot, derived series |
 | `listed_at`, `last_trade_at`, `expires_at` | Contract lifecycle |
 | `contract_month` | Futures identity |
 | `price_scale`, `min_price_increment`, `multiplier`, `currency` | Trading conventions |
@@ -106,11 +109,36 @@ MIC/exchange identity, timezone, and source-specific codes. Venue is distinct fr
 
 ### `instrument_alias`
 
-Maps `(source_id, provider_symbol, effective interval)` to one `instrument_id`. Ambiguous mappings are ingestion errors.
+Maps `(source_id, provider_symbol, server?, effective interval)` to one `instrument_id`. `Bybit-Live-6` + `NAS100` maps to `BYBIT_TRADFI_NAS100_CFD`. Any `VANTAGE:NAS100` alias is not a valid alias for this target. NQ, MNQ, NDX, QQQ and Bybit NAS100 never collapse to one identifier.
+
+### `instrument_relationship`
+
+Links, without equating, a traded/broker instrument to a reference or proxy:
+
+```text
+from_instrument_id, to_instrument_id, relationship_type,
+effective_from, effective_to, session_overlap, price_transform?, notes
+```
+
+Initial relationship types include `primary_broker_instrument`, `futures_analytical_proxy_for`, `cash_index_reference_for`, `etf_proxy_for`, `option_underlier_for`, and `constituent_of`. Any price transform or basis adjustment is a separate versioned mapping definition/observation.
+
+### `broker_instrument_spec`
+
+Discovered, effective-dated MT5 metadata:
+
+```text
+instrument_id, server, mt5_symbol, display_description,
+contract_size, point, trade_tick_size, trade_tick_value?, digits,
+volume_min, volume_max, volume_step, currency_base?, currency_profit?,
+currency_margin?, trade_calc_mode?, filling_mode?, order_mode?,
+session_metadata?, discovered_at, terminal_build?, raw_symbol_info_hash
+```
+
+Unknown fields remain null. No guessed contract/lot default may drive calculations.
 
 ### `market_calendar` and `session_template`
 
-Versioned timezone, weekly schedule, breaks, holidays, early closes, and trading-date assignment. A generated `trading_session` records actual UTC boundaries used by calculations.
+Versioned timezone, weekly schedule, breaks, holidays, early closes, and trading-date assignment. A generated `trading_session` records actual UTC boundaries and state: `asia`, `london`, `new_york_pre`, `new_york_regular`, `new_york_post`, `broker_maintenance`, `exchange_maintenance`, or `closed`. Preserve calibrated Bybit server-time offset evidence.
 
 ### `continuous_series_policy`
 
@@ -133,29 +161,32 @@ conditions[], correction_action?, corrects_record_id?, trading_date
 ### `quote_top`
 
 ```text
-instrument_id, ts_event, source_sequence?, bid_price, bid_size,
-ask_price, ask_size, quote_conditions[], trading_date
+instrument_id, ts_event, ts_observed, source_sequence?,
+bid_price, bid_size?, ask_price, ask_size?, last_price?,
+broker_tick_volume?, broker_real_volume?, flags[], trading_date,
+capture_run_id, server_time_raw?
 ```
 
-Crossed/locked/stale states are retained with quality flags and excluded according to the consuming analytic specification.
+For Bybit, bid and ask are archived live. Crossed/locked/stale states are retained with quality flags. Broker volume fields retain native names/semantics and never imply centralized exchange volume.
 
 ### `bar`
 
 ```text
 instrument_id, interval, interval_start, interval_end, trading_date,
 open, high, low, close, volume, trade_count?, vwap?,
-construction_method, completeness_status
+construction_method, price_semantics, volume_semantics,
+completeness_status
 ```
 
-`construction_method` distinguishes provider bars from internally aggregated bars and identifies eligibility rules. Bars are unique by instrument, interval, start, source/method, and revision.
+`construction_method` distinguishes MT5/provider bars from internally aggregated bars and identifies eligibility rules. MT5 historical candles default to `price_semantics=bid_based_unverified`. Bars are unique by instrument, interval, start, source/method, and revision.
 
-### `depth_event` (future)
+### `depth_snapshot`
 
-Order/MBO or price-level/MBP changes with action, side, level/order identity, price, size, sequence. It is not an MVP table; a full-depth adapter requires its own reconstruction specification.
+Source-scoped bid/ask levels, prices, sizes, observation time and depth capability. Bybit depth is populated only if the MT5 terminal actually exposes it and is labeled `broker_depth`; it never satisfies a CME centralized-depth requirement.
 
 ## 6. Options and positioning entities
 
-These entities enter only after the options data gate.
+These entities are Tier 3 future research and enter only after an approved licensed options-data gate.
 
 ### `option_contract`
 
@@ -168,7 +199,7 @@ exercise_style, settlement_style, settlement_time,
 multiplier, deliverable, expiry_class, contract_adjustment_id?
 ```
 
-AM/PM settlement and daily/weekly/monthly expiry labels are explicit. SPX and SPY contracts cannot share conventions merely because their economic exposure is related.
+Exercise, settlement, and expiry labels are explicit. Options and underlier proxies cannot share conventions merely because their economic exposure is related.
 
 ### `option_quote`
 
@@ -207,7 +238,77 @@ Historical breadth queries select membership both effective and known at the eva
 
 CFTC market code, report type, position date, publication time, participant category, long/short/spreading values, units, and revision.
 
-## 7. Operational and quality entities
+## 7. Mapping, capability, and optional account entities
+
+### `mapping_definition`
+
+```text
+mapping_definition_id, source_instrument_id, target_instrument_id,
+method, version, synchronization_tolerance, lookback,
+minimum_matched_samples, robust_estimator?, stale_after,
+dislocation_threshold?, rollover_policy?, parameters,
+effective_from, effective_to, approval_status
+```
+
+Allowed method families include `robust_point_basis`, `percentage_return`, `affine_scaling`, and `rolling_regression`. A mapping with source `QQQ` and method `raw_point_offset` is invalid.
+
+### `mapping_observation`
+
+```text
+mapping_observation_id, mapping_definition_id,
+source_instrument_id, target_instrument_id,
+source_level, source_level_type, source_ts,
+target_mid_at_mapping, target_ts, synchronized_at,
+coefficient_or_basis, mapped_level, calculated_at,
+window_start, window_end, matched_sample_count,
+dispersion?, age_ms, confidence, quality_status,
+quality_flags[], invalidation_reason?, input_watermark
+```
+
+Native source level, coefficient and mapped result remain separately queryable. An invalid mapping never supplies `mapped_level` as a current usable value.
+
+### `data_capability`
+
+```text
+source_id, instrument_id, capability,
+tier, status, verified_at, fields_available,
+cadence, observed_delay, history_start?, history_end?,
+volume_semantics?, depth_semantics?, limitations[], evidence_ref
+```
+
+Capabilities include native bid/ask, ticks, bars, broker tick volume, real volume, broker depth, centralized trades, centralized depth, options quotes, OI, and point-in-time constituent breadth.
+
+### `source_health_interval`
+
+```text
+source_id, instrument_id, interval_start, interval_end,
+state, session_state, expected_cadence?, observed_cadence?,
+last_event_at?, gap_classification, evidence_ref?
+```
+
+`state` distinguishes healthy, delayed, stale, disconnected, maintenance, closed and unavailable. Scheduled maintenance is not a failure.
+
+### `account_snapshot` and `position_snapshot` (optional, sensitive)
+
+Read-only snapshots exist only when explicitly enabled. Store the smallest fields needed for informational calculations, attach capture time/account-mode metadata, and never include credentials. Redact account identifiers in fixtures/logs. These entities have no write/order relationship.
+
+## 8. Operational and quality entities
+
+### `capture_run` and `tick_partition_manifest`
+
+```text
+capture_run_id, terminal_identity_hash, server, instrument_id,
+started_at, completed_at?, status, first_event_at?, last_event_at?,
+ticks_observed, ticks_accepted, duplicates, gaps, reconnects,
+schema_version, code_version, error_summary?
+
+partition_id, capture_run_id, instrument_id, partition_key,
+temporary_uri?, final_uri, first_event_at, last_event_at,
+row_count, min_bid, max_ask, checksum, committed_at,
+compaction_generation?, quality_status, gap_refs[]
+```
+
+A manifest becomes visible only after the Parquet file is atomically committed. Partition policy is selected from measured tick/file rates.
 
 ### `ingestion_run`
 
@@ -230,13 +331,13 @@ Severity levels: `info`, `degraded`, `blocking`. Blocking input prevents depende
 
 ### `dataset_watermark`
 
-Latest contiguous event time, latest received record, latest publication date, completeness estimate, and current freshness status per dataset/instrument/source.
+Latest contiguous event time, latest received record, latest publication date, completeness estimate, current freshness status, observed delay, last successful refresh, cache age, and quota status per dataset/instrument/source.
 
 ### `configuration_release`
 
 Immutable versioned instrument/calendar/analytic configuration plus hash, approval identity, effective time, and superseded release.
 
-## 8. Analytic entities
+## 9. Analytic entities
 
 ### `analytic_definition`
 
@@ -281,15 +382,18 @@ explanation_components[]
 
 Direction, confidence, and quality are distinct fields. No opaque scalar is sufficient.
 
-## 9. API contract examples
+## 10. API contract examples
 
 Conceptual latest-state envelope:
 
 ```json
 {
   "schema_version": "v1",
-  "instrument_id": "...",
-  "display_symbol": "ESU6",
+  "instrument_id": "BYBIT_TRADFI_NAS100_CFD",
+  "display_symbol": "NAS100",
+  "display_description": "NAS100 Cash",
+  "source": "Bybit TradFi MT5",
+  "server": "Bybit-Live-6",
   "trading_date": "2026-07-10",
   "ts_event": "2026-07-10T18:30:00Z",
   "as_of": "2026-07-10T18:30:01Z",
@@ -297,10 +401,11 @@ Conceptual latest-state envelope:
   "quality": {"status": "ok", "flags": []},
   "components": [
     {
-      "name": "session_vwap",
-      "value": 6300.25,
+      "name": "native_mid",
+      "value": 21500.25,
       "unit": "index_points",
-      "classification": "derived",
+      "classification": "native",
+      "capability_tier": "tier1_broker",
       "analytic_version": "...",
       "input_watermark": "..."
     }
@@ -310,9 +415,12 @@ Conceptual latest-state envelope:
 
 The real schema will be generated and versioned. Arbitrary provider fields and secrets are prohibited.
 
-## 10. Validation rules and invariants
+## 11. Validation rules and invariants
 
 - For a valid quote, `bid_price <= ask_price`; violations are retained but quality-blocked for midpoint analytics.
+- `BYBIT_TRADFI_NAS100_CFD` records must originate from the verified `Bybit-Live-6` + `NAS100` alias effective at capture time.
+- Historical MT5 bars remain `bid_based_unverified` until a versioned evidence decision changes them.
+- Broker tick volume never satisfies a centralized-volume capability.
 - For a valid bar, `low <= min(open, close) <= max(open, close) <= high`, and volume is nonnegative.
 - Trade and quote sequences cannot move backward within a declared source partition without an out-of-order flag.
 - Bar volume aggregated from eligible trades equals the sum of those trades within the declared tolerance/rules.
@@ -320,24 +428,28 @@ The real schema will be generated and versioned. Arbitrary provider fields and s
 - A derived record's `as_of` is not earlier than its latest permitted input and no input has publication time after `as_of`.
 - OI cannot be joined as same-day live information before `published_at`.
 - Continuous-series results always expose policy/version and are not returned as executable instruments.
+- A valid mapping has distinct source/target instruments, synchronized inputs, a non-stale coefficient, sufficient samples and no active rollover/dislocation invalidation.
+- QQQ mappings cannot use raw point offsets.
+- Breadth state outside applicable equity sessions is `closed` or `unavailable`, never fresh carried-forward.
+- `broker_maintenance` and `exchange_maintenance` health intervals are not classified as source failures.
 - Re-ingesting the same immutable batch is idempotent.
 - A correction changes curated latest-known queries but does not erase the original raw record.
 
-## 11. Retention and licensing policy
+## 12. Retention and source-terms policy
 
-Retention is provider- and agreement-specific. Before ingestion, each dataset must have a recorded policy for:
+Retention is source- and terms-specific. Before ingestion, each dataset must have a recorded policy for:
 
 - raw and derived retention duration;
 - local/cloud storage permission;
 - historical replay/research permission;
 - number and professional status of users/devices;
 - display, export, screenshot, and redistribution rights;
-- whether derived values trigger an exchange derived-data license;
+- attribution, API-key, automation, cache, and third-party series restrictions;
 - deletion/termination obligations.
 
-Synthetic fixtures and hand-created golden cases are preferred in the repository. Licensed recordings remain in an approved private store and CI accesses them only if the agreement allows it.
+Synthetic fixtures and hand-created golden cases are preferred in the repository. Source recordings with restrictive terms remain in a local private store and CI accesses them only when permitted.
 
-## 12. Schema evolution
+## 13. Schema evolution
 
 - External/API schemas use explicit major versions.
 - Database changes use forward migrations plus a tested rollback or roll-forward recovery plan.
